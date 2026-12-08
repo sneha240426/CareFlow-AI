@@ -1,0 +1,17 @@
+{
+    "algorithm": "Random Forest Regression",
+    "data_source": "Synthetic demonstration data",
+    "total_records": 10000,
+    "training_records": 8000,
+    "testing_records": 2000,
+    "mae_minutes": 9.124629279785676,
+    "rmse_minutes": 13.047770060431391,
+    "r2_score": 0.9951564429083767,
+    "feature_importance": {
+        "patients_ahead": 0.6710010354782899,
+        "emergency_ahead": 0.002412952552592497,
+        "avg_consultation_minutes": 0.32032804523714087,
+        "ongoing_consultation": 0.00037852552263854355,
+        "hour_of_day": 0.005879441209338109
+    }
+}

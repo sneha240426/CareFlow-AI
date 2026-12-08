@@ -1,0 +1,47 @@
+# CareFlow AI - Security and local files
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
+*.bak
+*.log
+*.csv
+*.secret
+private/
+recovery/
+CareFlow_AI_Recovery_*/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/instance/
+# Flutter
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+# Local IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Old source code backups
+*_before_*.py
+*_backup.py
+*.bak
+
+# Generated analytics reports
+CareFlow_AI_Analytics_Report.csv
+Filtered_Report.csv
+
+# Private recovery files
+RECOVERY_GUIDE.md
