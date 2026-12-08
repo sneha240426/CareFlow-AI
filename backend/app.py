@@ -230,15 +230,14 @@ def register_hospital():
             "error": "Incomplete hospital information"
         }), 400
 
-    hospital = Hospital(
-        name=name.strip(),
-        address=hospital_data.get("formatted", ""),
-        latitude=latitude,
-        longitude=longitude,
-        place_id=place_id,
-        admin_id=user.id,
-        is_verified=False
-    )
+    hospital = Hospital()
+    hospital.name = name.strip()
+    hospital.address = hospital_data.get("formatted", "")
+    hospital.latitude = latitude
+    hospital.longitude = longitude
+    hospital.place_id = place_id
+    hospital.admin_id = user.id
+    hospital.is_verified = False
 
     try:
         db.session.add(hospital)
@@ -297,12 +296,11 @@ def register_patient():
             "error": "Invalid phone number"
         }), 400
 
-    patient = Patient(
-        user_id=user.id,
-        name=user.name,
-        age=age,
-        phone=phone.strip()
-    )
+    patient = Patient()
+    patient.user_id = user.id
+    patient.name = user.name
+    patient.age = age
+    patient.phone = phone.strip()
 
     try:
         db.session.add(patient)
@@ -478,15 +476,14 @@ def create_queue_token():
             else last_token.token_number + 1
         )
 
-        token = QueueToken(
-            patient_id=patient.id,
-            hospital_id=hospital_id,
-            department_id=department_id,
-            doctor_id=doctor_id,
-            token_number=next_number,
-            status="Waiting",
-            priority="Normal"
-        )
+        token = QueueToken()
+        token.patient_id = patient.id
+        token.hospital_id = hospital_id
+        token.department_id = department_id
+        token.doctor_id = doctor_id
+        token.token_number = next_number
+        token.status = "Waiting"
+        token.priority = "Normal"
 
         db.session.add(token)
         db.session.flush()
@@ -1091,9 +1088,9 @@ def get_admin_dashboard():
         "cancelled_tokens": cancelled_tokens
     }), 200
 
-def get_consultation_duration(token):
+def get_consultation_duration(token, demo=False):
     if token.doctor_id is not None:
-        doctor = db.session.get(Doctor, token.doctor_id)
+        doctor = db.session.get(DemoDoctor if demo else Doctor, token.doctor_id)
 
         if doctor is not None:
             duration = doctor.avg_consultation_minutes
@@ -1116,14 +1113,14 @@ def get_average_consultation_duration(tokens):
     return sum(durations) / len(durations)
 
 
-def calculate_queue_prediction(ahead_tokens, hour_of_day):
+def calculate_queue_prediction(ahead_tokens, hour_of_day, demo=False):
     patients_ahead = len(ahead_tokens)
 
     if patients_ahead == 0:
         return 0, "queue_rule"
 
     durations = [
-        get_consultation_duration(token)
+        get_consultation_duration(token, demo=demo)
         for token in ahead_tokens
     ]
 
@@ -1714,13 +1711,14 @@ def enable_demo_hospital():
         db.session.execute(db.text("BEGIN IMMEDIATE"))
         demo_hospital = DemoHospital.query.filter_by(place_id=place_id.strip()).first()
         if demo_hospital is None:
-            demo_hospital = DemoHospital(
-                place_id=place_id.strip(),
-                name=" ".join(name.split())[:150],
-                address=str(data.get("address") or "Address unavailable")[:250],
-                latitude=float(latitude),
-                longitude=float(longitude)
-            )
+            demo_hospital = DemoHospital()
+            demo_hospital.place_id = place_id.strip()
+            demo_hospital.name = " ".join(name.split())[:150]
+            demo_hospital.address = str(
+                data.get("address") or "Address unavailable"
+            )[:250]
+            demo_hospital.latitude = float(latitude)
+            demo_hospital.longitude = float(longitude)
             db.session.add(demo_hospital)
             db.session.flush()
 
@@ -1731,11 +1729,10 @@ def enable_demo_hospital():
                 ("Pediatrics", "Synthetic demonstration department")
             ]
             for department_name, description in demo_departments:
-                department = DemoDepartment(
-                    hospital_id=demo_hospital.id,
-                    name=department_name,
-                    description=description
-                )
+                department = DemoDepartment()
+                department.hospital_id = demo_hospital.id
+                department.name = department_name
+                department.description = description
                 db.session.add(department)
                 db.session.flush()
 
@@ -1748,14 +1745,14 @@ def enable_demo_hospital():
                 else:
                     doctor_name = "Demo General Physician"
 
-                db.session.add(DemoDoctor(
-                    department_id=department.id,
-                    name=doctor_name,
-                    specialization=f"Demo {department_name}",
-                    qualification="Synthetic demonstration profile",
-                    avg_consultation_minutes=10,
-                    is_available=True
-                ))
+                doctor = DemoDoctor()
+                doctor.department_id = department.id
+                doctor.name = doctor_name
+                doctor.specialization = f"Demo {department_name}"
+                doctor.qualification = "Synthetic demonstration profile"
+                doctor.avg_consultation_minutes = 10
+                doctor.is_available = True
+                db.session.add(doctor)
 
         db.session.commit()
         return jsonify({
@@ -1861,14 +1858,15 @@ def create_demo_queue_token():
 
         last_token = DemoQueueToken.query.filter_by(hospital_id=hospital_id).order_by(DemoQueueToken.token_number.desc()).first()
         token_number = 1 if last_token is None else last_token.token_number + 1
-        token = DemoQueueToken(
-            patient_id=patient.id,
-            hospital_id=hospital_id,
-            department_id=department_id,
-            doctor_id=doctor_id,
-            token_number=token_number,
-            status="Waiting",
-            priority="Emergency" if data.get("emergency") is True else "Normal"
+        token = DemoQueueToken()
+        token.patient_id = patient.id
+        token.hospital_id = hospital_id
+        token.department_id = department_id
+        token.doctor_id = doctor_id
+        token.token_number = token_number
+        token.status = "Waiting"
+        token.priority = (
+            "Emergency" if data.get("emergency") is True else "Normal"
         )
         db.session.add(token)
         db.session.flush()
@@ -1902,21 +1900,75 @@ def create_demo_queue_token():
 
 @app.route("/api/demo/queue/my-tokens", methods=["GET"])
 def get_my_demo_tokens():
+    from datetime import datetime, timezone, timedelta
+
     user, error = authorize_user("patient")
     if error is not None:
         return error
     if user is None:
         return jsonify({"error": "Unauthorized"}), 401
+
     patient = Patient.query.filter_by(user_id=user.id).first()
     if patient is None:
         return jsonify([]), 200
 
-    tokens = DemoQueueToken.query.filter_by(patient_id=patient.id).order_by(DemoQueueToken.created_at.desc()).all()
+    tokens = DemoQueueToken.query.filter_by(
+        patient_id=patient.id
+    ).order_by(DemoQueueToken.created_at.desc()).all()
+
+    hour = datetime.now(
+        timezone(timedelta(hours=5, minutes=30))
+    ).hour
+
     result = []
+
+    def queue_order(token):
+        rank = (
+            0 if token.status == "In Progress"
+            else 1 if token.priority == "Emergency"
+            else 2
+        )
+        return rank, token.token_number
+
     for token in tokens:
         hospital = db.session.get(DemoHospital, token.hospital_id)
         department = db.session.get(DemoDepartment, token.department_id)
         doctor = db.session.get(DemoDoctor, token.doctor_id)
+
+        patients_ahead = None
+        estimated_wait = None
+        prediction_method = None
+        duration = None
+
+        if token.status in ("Waiting", "In Progress"):
+            queue = DemoQueueToken.query.filter(
+                DemoQueueToken.hospital_id == token.hospital_id,
+                DemoQueueToken.status.in_(["Waiting", "In Progress"])
+            ).all()
+
+            ahead = [
+                item for item in queue
+                if item.id != token.id
+                and queue_order(item) < queue_order(token)
+            ]
+
+            if token.status == "In Progress":
+                ahead = []
+
+            patients_ahead = len(ahead)
+
+            estimated_wait, prediction_method = calculate_queue_prediction(
+                ahead, hour, demo=True
+            )
+
+            if ahead:
+                duration = round(
+                    sum(
+                        get_consultation_duration(item, demo=True)
+                        for item in ahead
+                    ) / len(ahead), 2
+                )
+
         result.append({
             "token_id": token.id,
             "token_number": token.token_number,
@@ -1925,8 +1977,13 @@ def get_my_demo_tokens():
             "hospital_name": hospital.name if hospital else "Demo Hospital",
             "department_name": department.name if department else "Demo Department",
             "doctor_name": doctor.name if doctor else "Demo Doctor",
+            "patients_ahead": patients_ahead,
+            "estimated_wait_minutes": estimated_wait,
+            "prediction_method": prediction_method,
+            "consultation_duration_minutes": duration,
             "demo": True
         })
+
     return jsonify(result), 200
 
 
@@ -2186,12 +2243,11 @@ def register_user():
             "error": "Email already registered"
         }), 409
 
-    new_user = User(
-        name=name,
-        email=email,
-        password_hash=generate_password_hash(password),
-        role="patient"
-    )
+    new_user = User()
+    new_user.name = name
+    new_user.email = email
+    new_user.password_hash = generate_password_hash(password)
+    new_user.role = "patient"
 
     try:
         db.session.add(new_user)
@@ -2237,12 +2293,11 @@ def login_user():
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
 
-    new_session = AuthSession(
-        user_id=user.id,
-        token_hash=token_hash,
-        expires_at=utcnow_naive() + timedelta(hours=24),
-        revoked=False
-    )
+    new_session = AuthSession()
+    new_session.user_id = user.id
+    new_session.token_hash = token_hash
+    new_session.expires_at = utcnow_naive() + timedelta(hours=24)
+    new_session.revoked = False
 
     try:
         db.session.add(new_session)
@@ -2481,12 +2536,11 @@ def create_department():
                 "error": "Department already exists"
             }), 409
 
-        department = Department(
-            hospital_id=hospital_id,
-            name=name,
-            description=description,
-            is_active=True
-        )
+        department = Department()
+        department.hospital_id = hospital_id
+        department.name = name
+        department.description = description
+        department.is_active = True
 
         db.session.add(department)
         db.session.commit()
@@ -2868,10 +2922,10 @@ def create_doctor():
                 "error": "Matching doctor record already exists"
             }), 409
 
-        doctor = Doctor(
-            department_id=department_id,
-            **values
-        )
+        doctor = Doctor()
+        doctor.department_id = department_id
+        for field, value in values.items():
+            setattr(doctor, field, value)
 
         db.session.add(doctor)
         db.session.commit()

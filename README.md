@@ -16,16 +16,22 @@ Healthcare visitors often need to identify a suitable hospital, department and e
 - Connected-hospital booking for approved hospital records
 - Explicit isolated demo booking for external/discovered hospitals
 - Synthetic demo departments, doctors and queue tokens
+- My Tokens combines connected and demo histories with independent API errors
+  and five-second automatic refresh
 - Department recommendation and queue tracking
 - Random Forest waiting-time estimates with rule-based fallback
 - Hospital admin dashboard, departments, doctors, queues and analytics
-- CSV export, release startup scripts and recovery documentation
+- CSV export, release startup scripts and SQLite backup guidance
 
 ## Demo Booking Mode
 
 When a discovered hospital is not registered and approved in CareFlow AI, it remains external. Patients may explicitly enter **Demo Booking Mode**. The backend creates isolated `demo_hospitals`, `demo_departments`, `demo_doctors` and `demo_queue_tokens` records keyed by the Geoapify provider identifier. Demo records are not included in real hospital analytics or real queue tables.
 
 Persistent notice: “College Demonstration — This is a simulated booking. No actual hospital appointment has been scheduled.”
+
+The patient token page displays connected and demo tokens together and labels
+demo entries **DEMO BOOKING — NOT A REAL APPOINTMENT**. Demo queue positions
+and estimates use only the selected demo hospital's active queue.
 
 ## Technology
 
@@ -48,10 +54,8 @@ CareFlow AI project/
   frontend/
     lib/
     test/
-    build/web/
   docs/
   scripts/
-  RECOVERY_GUIDE.md
   AGENT_PROGRESS.md
   FINAL_COMPLETION_REPORT.md
 ```
@@ -84,7 +88,9 @@ cd "C:\project\CareFlow AI project\backend"
 
 Health endpoint: `http://127.0.0.1:5000/`
 
-Database models are initialized with `db.create_all()`. Existing SQLite data is not deleted or reset. Use the SQLite backup mechanism in `RECOVERY_GUIDE.md`.
+Database models are initialized with `db.create_all()`. Existing SQLite data is
+not deleted or reset. The local SQLite database is Git-ignored; create an
+SQLite backup before making database changes and never commit patient records.
 
 ## Frontend setup
 
@@ -165,10 +171,12 @@ The authoritative route list is in `docs/API_DOCUMENTATION.md`. Major routes inc
 - `POST /api/register`
 - `POST /api/login`
 - `POST /api/queue`
+- `GET /api/queue/my-tokens`
 - `POST /api/demo/hospital/enable`
 - `GET /api/demo/departments/<hospital_id>`
 - `GET /api/demo/doctors/<department_id>`
 - `POST /api/demo/queue`
+- `GET /api/demo/queue/my-tokens`
 - `GET /api/admin/dashboard`
 - `GET /api/admin/analytics`
 
@@ -183,6 +191,16 @@ The existing model is a Random Forest Regressor trained on 10,000 synthetic reco
 - R-squared: 0.995156
 
 MAE is average absolute wait-time error. RMSE emphasizes larger errors. R-squared measures variance explained by the synthetic regression model, not classification accuracy or clinical validity.
+
+The trained Joblib model is included. To reproduce training, generate the
+synthetic dataset and train the model from the backend directory:
+
+```powershell
+.\venv\Scripts\python.exe ml\generate_dataset.py
+.\venv\Scripts\python.exe ml\train_model.py
+```
+
+The generated training CSV is local-only and Git-ignored.
 
 ## Testing
 

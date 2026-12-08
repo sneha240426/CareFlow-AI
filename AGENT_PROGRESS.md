@@ -16,79 +16,59 @@
 
 - Patient registration, login and logout were verified in the release UI.
   Admin login and dashboard loading were also verified.
-- The admin queue UI loaded its hospital and queue data (HTTP 200) and showed
-  the isolated QA token. Queue-management API transitions were verified in the
-  integration run; the UI action buttons were not independently verified.
-- The analytics UI loaded (HTTP 200). Its CSV export endpoint returned HTTP
-  200; the API integration check verified CSV content type and report header.
-  A browser download event was not observed.
-- Integration checks passed for patient profile, department/doctor selection,
-  real queue booking and duplicate protection, queue transitions, AI wait
-  predictions, recommendations, admin dashboard/analytics, and two independent
-  demo-hospital bookings. Test fixtures were removed.
-- Manual Bengaluru search returned results; the map, markers and map controls
-  rendered and were exercised. Browser geolocation permission was denied, and
-  the UI correctly requested permission.
+- My Tokens requests connected and demo histories independently with the
+  authenticated patient session, combines them, reports API failures, and
+  refreshes every five seconds. Demo cards are clearly marked as simulations.
+- Demo queue estimates use only the selected demo hospital's active queue and
+  the existing Random Forest/rule-based fallback with demo-doctor durations.
+  The existing Princess Esra demo token was verified without a duplicate.
+- Admin queue actions, dashboard, analytics and CSV response were verified.
+  The browser's local-file download event was not observed.
+- Location search returned results for Bengaluru and Hyderabad; map controls
+  were previously exercised. Successful GPS permission remains untested.
 - Python `compileall`: passed.
 - Flutter `analyze`: no issues found.
 - Flutter tests: all 4 passed.
 - Flutter web release build: passed after the final source edits.
 - Backend and frontend roots returned HTTP 200 after the release build.
-- Temporary QA users, sessions, hospital, department, doctor, patient and
-  queue token were removed by exact identifiers. SQLite foreign-key check
-  passed; other records and demo-hospital data were left untouched.
+- Disposable QA rows and temporary auth sessions were removed by exact
+  identifiers. Existing database records were preserved; SQLite checks passed.
+- Repository-preparation checkpoint, including the SQLite backup, is stored
+  outside the active workspace. Historical source backups were moved there
+  intact rather than edited or deleted.
 
 ## Remaining Pylance diagnostics
 
-The latest workspace scan reported 234 diagnostics: 198 errors and 36 hints.
-The active `backend/app.py` has 52 `reportCallIssue` errors, all reporting
-unknown keyword parameters at SQLAlchemy declarative model construction sites.
-These are static signature gaps for SQLAlchemy's dynamic constructor; Python
-syntax validation and Flutter analysis pass. No diagnostics were globally
-disabled. The 14 unused-result hints in `app.py` were fixed by unpacking unused
-authorization results into `_`.
-
-Five retained `app_before_*.py` snapshots contribute 145 errors and 32 hints.
-They are Git-ignored but still included in workspace analysis and were not
-deleted or hidden. The generated Flutter iOS LLDB helper contributes one
-missing-import error and four hints; it is unrelated to the web release.
+The latest Pylance workspace diagnostic returned no items. The 146 errors and
+36 hints previously reported came from historical Python snapshots and a
+generated iOS helper. Those files were preserved outside the workspace; no
+diagnostic rules were disabled.
 
 ## Services and recovery
 
-- Flask remains listening on `127.0.0.1:5000` (PID 25484); the frontend server
-  remains listening on `127.0.0.1:8080` (PID 22796). Neither was stopped.
-- The backend process was deliberately not restarted; the latest source edits
-  were syntax-checked, but the running process may still have pre-edit modules
-  loaded.
-- Latest private checkpoint:
-  `C:\CareFlow_AI_Recovery_20261208-142458`. It contains a source copy and a
-  consistent SQLite backup made with SQLite's backup API.
+- Flask and the frontend release server remain available on ports 5000 and
+  8080. Both returned HTTP 200 after the final build.
+- A consistent SQLite backup was created with SQLite's backup API. The
+  active database and its records were not reset or deleted.
 
 ## GitHub preparation
 
-- Git is initialized on `master`; no remote is configured and nothing was
-  pushed.
-- Local commit `e6ac80f` contains the 191-file audited project snapshot. The
-  worktree was clean after committing; no remote was added.
-- `.gitignore` rules were checked for environment files, databases, CSVs,
-  backups, build output, virtual environments and old source snapshots.
-- Source credential-pattern scan found no matches. No nested Git repositories
-  were found.
-- The required prediction model is 46,153,902 bytes and is included in the
-  Git-add preview; other files over 10 MB were not found.
-- Do not push until the user explicitly approves.
+- Git is initialized on `master`. No GitHub remote is configured and nothing
+  has been pushed.
+- `.gitignore` excludes environment files, databases, CSV exports, backups,
+  generated build output, virtual environments and private key material.
+- A credential-pattern scan of the working tree and reachable Git history
+  found no actionable secrets or private patient data. The committed
+  `.env.example` contains placeholders only.
+- The required synthetic prediction model is tracked and is about 46 MB.
+- A final local repository-preparation commit was created; obtain approval
+  before configuring a remote or pushing.
 
 ## Remaining / not tested
 
 - Granted GPS permission and real-device location accuracy.
-- Hospital searches across multiple cities and broader live external API
-  behavior.
 - Browser confirmation that the CSV file is saved locally.
-- Broader mobile-device and desktop visual checks.
-- The 52 active SQLAlchemy constructor signature diagnostics remain visible;
-  retained snapshots and the generated LLDB helper also contribute workspace
-  diagnostics.
-- The running Flask process may not have reloaded the latest backend source.
+- Broader physical-device visual checks and production deployment readiness.
 
 See [docs/TEST_REPORT.md](./docs/TEST_REPORT.md) and
 [FINAL_COMPLETION_REPORT.md](./FINAL_COMPLETION_REPORT.md).

@@ -39,53 +39,42 @@ production healthcare use.
 See [docs/TEST_REPORT.md](./docs/TEST_REPORT.md) for individual results,
 limitations and NOT TESTED items.
 
-## Remaining diagnostics
+## Diagnostics and repository safety
 
-The latest Pylance scan reported 198 errors and 36 hints across seven files:
+The latest Pylance workspace diagnostic returned no items. The former
+diagnostics came from retained historical Python snapshots and a generated iOS
+helper; all were preserved outside the workspace rather than edited or
+suppressed. Flutter analysis reported no issues.
 
-- The active `backend/app.py` has 52 `reportCallIssue` errors for SQLAlchemy
-  model-constructor keyword arguments. These reflect Pylance's inability to
-  infer Flask-SQLAlchemy's dynamic declarative constructor; Python syntax and
-  runtime integration checks passed. The findings remain visible and were not
-  suppressed.
-- Five retained `app_before_*.py` snapshots contribute 145 errors and 32
-  hints. Git ignores these historical snapshots, but Pylance still analyzes
-  them. They were not deleted or excluded from analysis.
-- A generated Flutter iOS LLDB helper has one missing-import error and four
-  hints. It is not used by the web release.
-
-The 14 unused-result hints in the active backend were fixed. There are no
-active-file Pylance hints remaining, and `flutter analyze` is clean.
+The working tree and reachable Git history were scanned for common credential,
+private-key and patient-data patterns. No actionable matches were found. The
+only sensitive-looking committed path is `backend/.env.example`, which
+contains placeholders. Database files, analytics CSVs, environments, backup
+files and private keys are ignored. The required synthetic prediction model is
+tracked at approximately 46 MB.
 
 ## Runtime and data
 
-- Flask remains running at `http://127.0.0.1:5000` (PID 25484); the frontend
-  server remains running at `http://127.0.0.1:8080` (PID 22796). Neither was
-  stopped.
-- The Flask process was intentionally not restarted. Although the current
-  Python source compiled successfully, its in-memory code may predate the
-  latest backend source edits. Runtime checks confirm the currently running
-  instance, not that every source edit is active in its process.
-- A fresh private recovery checkpoint is at
-  `C:\CareFlow_AI_Recovery_20261208-142458`. It contains a source copy and a
-  consistent SQLite backup made with SQLite's backup API.
-- Successful GPS permission/device accuracy, multi-city search, browser file
-  download confirmation and broader mobile visuals remain untested.
+- Flask and the release frontend both returned HTTP 200 after the last build.
+- A private recovery checkpoint outside the workspace contains the current
+  database snapshot and preserved source backups. SQLite integrity checks
+  passed; no database records were deleted.
+- Multi-city location search and demo-token API fields were verified.
+- Successful GPS permission, browser file-download confirmation and broader
+  physical-device visuals remain untested.
 
 ## GitHub and hosting
 
-- Git is initialized locally on `master`. No GitHub remote is configured, no
-  GitHub repository URL exists yet, and nothing has been pushed.
-- Local commit `e6ac80f` contains the 191-file audited project snapshot; the
-  local worktree was clean after committing.
+- Git is initialized locally on `master`. No GitHub remote is configured and
+  nothing has been pushed.
+- The final repository-preparation changes are committed locally.
 - `.gitignore` excludes environment files, databases, CSV exports, backups,
   generated builds, virtual environments and historical source snapshots.
-- The required prediction model file is 46,153,902 bytes. It is required by
-  the model loader and remains in the Git-add preview.
+- The required prediction model file is approximately 46 MB and is tracked.
 - The project is configured for future frontend/backend URL separation with
   `CAREFLOW_API_BASE_URL` and exact-origin `CORS_ORIGINS`.
 - Hosting services have not been created. Obtain explicit approval before
-  pushing files or deploying publicly.
+  adding a remote, pushing files or deploying publicly.
 
 ## Limitations
 

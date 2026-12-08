@@ -19,6 +19,8 @@ class _MyTokensPageState extends State<MyTokensPage> {
   final String baseUrl = ApiConfig.baseUrl;
 
   List<dynamic> tokens = [];
+  List<dynamic> normalTokens = [];
+  List<dynamic> demoTokens = [];
 
   bool loading = true;
   bool refreshing = false;
@@ -57,54 +59,98 @@ class _MyTokensPageState extends State<MyTokensPage> {
     if (!AuthSession.isLoggedIn || AuthSession.role != 'patient') {
       setState(() {
         tokens = [];
+        normalTokens = [];
+        demoTokens = [];
         loading = false;
         error = 'Please login as a patient.';
       });
       return;
     }
 
-    setState(() {
-      refreshing = true;
-    });
+    setState(() => refreshing = true);
+
+    final sessionToken = AuthSession.token;
+    final problems = <String>[];
+
+    Future<void> fetchTokens(bool demo) async {
+      final label = demo ? 'Demo' : 'Connected';
+      final path = demo
+          ? '/api/demo/queue/my-tokens'
+          : '/api/queue/my-tokens';
+
+      try {
+        final response = await http.get(
+          Uri.parse('$baseUrl$path'),
+          headers: {'Authorization': 'Bearer $sessionToken'},
+        ).timeout(const Duration(seconds: 20));
+
+        if (!mounted || AuthSession.token != sessionToken) return;
+
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+
+          if (data is! List) {
+            throw const FormatException('Invalid token response');
+          }
+
+          final items = data.map((item) {
+            return <String, dynamic>{
+              ...Map<String, dynamic>.from(item as Map),
+              'demo': demo,
+            };
+          }).toList();
+
+          if (demo) {
+            demoTokens = items;
+          } else {
+            normalTokens = items;
+            profileRequired = false;
+          }
+        } else if (response.statusCode == 404 && !demo) {
+          profileRequired = true;
+          normalTokens = [];
+          problems.add('Complete your patient profile first.');
+        } else if (response.statusCode == 401 ||
+                   response.statusCode == 403) {
+          if (demo) {
+            demoTokens = [];
+          } else {
+            normalTokens = [];
+          }
+          problems.add('$label tokens: access denied.');
+        } else {
+          problems.add('$label tokens unavailable. Data may be outdated.');
+        }
+      } catch (_) {
+        problems.add('$label tokens unavailable. Data may be outdated.');
+      }
+    }
 
     try {
-      final response = await http
-          .get(
-            Uri.parse('$baseUrl/api/queue/my-tokens'),
-            headers: {'Authorization': 'Bearer ${AuthSession.token}'},
-          )
-          .timeout(const Duration(seconds: 20));
+      await Future.wait([
+        fetchTokens(false),
+        fetchTokens(true),
+      ]);
 
       if (!mounted) return;
 
-      final data = jsonDecode(response.body);
+      if (AuthSession.token != sessionToken ||
+          !AuthSession.isLoggedIn) {
+        setState(() {
+          tokens = [];
+          normalTokens = [];
+          demoTokens = [];
+          error = 'Session changed. Please login again.';
+        });
+        return;
+      }
 
       setState(() {
-        if (response.statusCode == 200 && data is List) {
-          tokens = data;
-          error = '';
-          profileRequired = false;
+        tokens = [...normalTokens, ...demoTokens];
+        error = problems.join(' ');
+        if (problems.isEmpty) {
           lastUpdated = DateTime.now();
-        } else if (response.statusCode == 404) {
-          profileRequired = true;
-          tokens = [];
-          error = 'Complete your patient profile first.';
-        } else if (response.statusCode == 401 || response.statusCode == 403) {
-          tokens = [];
-          error = 'Session invalid or access denied.';
-        } else {
-          error = data is Map
-              ? (data['error'] ?? 'Unable to load tokens.').toString()
-              : 'Unable to load tokens.';
         }
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        error =
-            'Connection unavailable. '
-            'Displayed information may be outdated.';
       });
     } finally {
       if (mounted) {
@@ -267,6 +313,7 @@ class _MyTokensPageState extends State<MyTokensPage> {
   }
 
   Widget tokenCard(Map<String, dynamic> token) {
+    final isDemo = token['demo'] == true;
     final status = token['status']?.toString() ?? 'Unknown';
 
     final number = token['token_number']?.toString() ?? '--';
@@ -327,6 +374,25 @@ class _MyTokensPageState extends State<MyTokensPage> {
                 ),
               ],
             ),
+
+            if (isDemo)
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange),
+                ),
+                child: Text(
+                  'DEMO BOOKING — NOT A REAL APPOINTMENT',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.orange.shade900,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
 
             const SizedBox(height: 16),
 
@@ -549,7 +615,7 @@ class _MyTokensPageState extends State<MyTokensPage> {
           SizedBox(height: 12),
 
           Text(
-            'Find a connected demo hospital '
+            'Find a connected or demo hospital '
             'and book your first queue token.',
             textAlign: TextAlign.center,
           ),
@@ -683,7 +749,7 @@ class _MyTokensPageState extends State<MyTokensPage> {
 
                       const SizedBox(height: 16),
 
-                      if (!profileRequired) ...[
+                      if (!profileRequired || tokens.isNotEmpty) ...[
                         Row(
                           children: [
                             summaryCard(

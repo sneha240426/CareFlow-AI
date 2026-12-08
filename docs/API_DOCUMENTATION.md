@@ -49,6 +49,15 @@ Nearby response includes `place_id`, name, address, phone, latitude, longitude, 
 | POST | `/api/demo/queue` | Patient | Create isolated demo token |
 | GET | `/api/demo/queue/my-tokens` | Patient | Demo token history |
 
+Demo token responses include `patients_ahead`, `estimated_wait_minutes`,
+`prediction_method`, `consultation_duration_minutes` and `demo: true`.
+Positions are calculated from active tokens at the same demo hospital only.
+Wait estimates use configured demo-doctor consultation durations with the
+Random Forest predictor and its rule-based fallback. Demo tokens remain in
+separate tables and are excluded from connected-hospital analytics. Historical
+tokens have null queue-position and wait-estimate fields. An active token with
+no patients ahead has a zero wait and may have a null duration field.
+
 Demo enable request:
 
 ```json
