@@ -68,6 +68,8 @@ missing-import error and four hints; it is unrelated to the web release.
 
 - Git is initialized on `master`; no remote is configured and nothing was
   pushed.
+- Local commit `e6ac80f` contains the 191-file audited project snapshot. The
+  worktree was clean after committing; no remote was added.
 - `.gitignore` rules were checked for environment files, databases, CSVs,
   backups, build output, virtual environments and old source snapshots.
 - Source credential-pattern scan found no matches. No nested Git repositories

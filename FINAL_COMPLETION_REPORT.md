@@ -76,6 +76,8 @@ active-file Pylance hints remaining, and `flutter analyze` is clean.
 
 - Git is initialized locally on `master`. No GitHub remote is configured, no
   GitHub repository URL exists yet, and nothing has been pushed.
+- Local commit `e6ac80f` contains the 191-file audited project snapshot; the
+  local worktree was clean after committing.
 - `.gitignore` excludes environment files, databases, CSV exports, backups,
   generated builds, virtual environments and historical source snapshots.
 - The required prediction model file is 46,153,902 bytes. It is required by
