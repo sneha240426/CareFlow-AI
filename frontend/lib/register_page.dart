@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
@@ -19,6 +20,13 @@ class _RegisterPageState extends State<RegisterPage> {
   bool isLoading = false;
   bool hidePassword = true;
   String errorMessage = '';
+  String statusMessage = '';
+
+  @override
+  void initState() {
+    super.initState();
+    ApiConfig.warmUp();
+  }
 
   Future<void> register() async {
     final name = nameController.text.trim();
@@ -61,7 +69,20 @@ class _RegisterPageState extends State<RegisterPage> {
     setState(() {
       isLoading = true;
       errorMessage = '';
+      statusMessage = '';
     });
+
+    Timer? coldStartNotice;
+    if (ApiConfig.isRemoteBackend) {
+      coldStartNotice = Timer(const Duration(seconds: 6), () {
+        if (mounted && isLoading) {
+          setState(() {
+            statusMessage =
+                'Waking up backend server... this may take up to a minute.';
+          });
+        }
+      });
+    }
 
     try {
       final response = await http.post(
@@ -72,9 +93,7 @@ class _RegisterPageState extends State<RegisterPage> {
           'email': email,
           'password': password,
         }),
-      ).timeout(const Duration(seconds: 15));
-
-      final data = jsonDecode(response.body);
+      ).timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
@@ -91,10 +110,19 @@ class _RegisterPageState extends State<RegisterPage> {
         Navigator.pop(context);
       } else {
         setState(() {
-          errorMessage =
-              data['error'] ?? 'Registration failed';
+          errorMessage = ApiConfig.extractErrorMessage(
+            response,
+            'Registration failed',
+          );
         });
       }
+    } on TimeoutException {
+      if (!mounted) return;
+
+      setState(() {
+        errorMessage =
+            'Server request timed out while starting up. Please try again.';
+      });
     } catch (e) {
       if (!mounted) return;
 
@@ -103,9 +131,11 @@ class _RegisterPageState extends State<RegisterPage> {
             'Unable to complete registration. Try again.';
       });
     } finally {
+      coldStartNotice?.cancel();
       if (mounted) {
         setState(() {
           isLoading = false;
+          statusMessage = '';
         });
       }
     }
@@ -216,6 +246,10 @@ class _RegisterPageState extends State<RegisterPage> {
                       controller: confirmController,
                       enabled: !isLoading,
                       obscureText: hidePassword,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) {
+                        if (!isLoading) register();
+                      },
                       decoration: const InputDecoration(
                         labelText: 'Confirm Password',
                         prefixIcon: Icon(Icons.lock),
@@ -224,6 +258,18 @@ class _RegisterPageState extends State<RegisterPage> {
                     ),
 
                     const SizedBox(height: 16),
+
+                    if (statusMessage.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          statusMessage,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Color(0xFF087F8C),
+                          ),
+                        ),
+                      ),
 
                     if (errorMessage.isNotEmpty)
                       Text(

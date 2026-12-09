@@ -6,3 +6,4 @@ requests==2.32.5
 scikit-learn==1.7.2
 joblib==1.5.2
 SQLAlchemy==2.0.43
+gunicorn==23.0.0; sys_platform != "win32"

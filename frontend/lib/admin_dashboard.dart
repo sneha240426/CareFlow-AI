@@ -75,7 +75,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
             Uri.parse('$baseUrl/api/admin/dashboard'),
             headers: {'Authorization': 'Bearer ${AuthSession.token}'},
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 

@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 load_dotenv()
 
 CORS_ORIGINS: list[str | re.Pattern[str]] = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", "").split(",")
     if origin.strip()
 ]
@@ -45,13 +45,21 @@ DATABASE_URL = os.getenv(
 )
 app = Flask(__name__)
 CORS(app, resources={
-    r"/api/*": {
+    r"/": {
         "origins": CORS_ORIGINS
+    },
+    r"/api/*": {
+        "origins": CORS_ORIGINS,
+        "expose_headers": ["Content-Disposition"]
     },
 })
 
 app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+if DATABASE_URL.startswith("sqlite"):
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        "connect_args": {"timeout": 30}
+    }
 
 db.init_app(app)
 
@@ -60,6 +68,7 @@ with app.app_context():
 
 
 @app.route("/")
+@app.route("/api/health", methods=["GET"])
 def home():
     return jsonify({
         "message": "CareFlow AI backend is running!",
@@ -1320,6 +1329,14 @@ def get_admin_predictions(hospital_id):
     }), 200
 @app.route("/api/queue/<int:token_id>/priority", methods=["PATCH"])
 def update_token_priority(token_id):
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
     try:
         db.session.execute(db.text("BEGIN IMMEDIATE"))
 
@@ -1329,31 +1346,28 @@ def update_token_priority(token_id):
             "error": "Queue is busy. Please retry."
         }), 503
 
-    user, error = authorize_user("admin")
-
-    if error is not None:
-        return error
-
-    if user is None:
-        return jsonify({"error": "Unauthorized"}), 401
-
     token = db.session.get(QueueToken, token_id)
 
     if token is None:
+        db.session.rollback()
         return jsonify({"error": "Token not found"}), 404
 
     hospital = db.session.get(Hospital, token.hospital_id)
 
     if hospital is None:
+        db.session.rollback()
         return jsonify({"error": "Hospital not found"}), 404
 
     if hospital.admin_id != user.id:
+        db.session.rollback()
         return jsonify({"error": "Access denied to this hospital"}), 403
 
     if not hospital.is_verified:
+        db.session.rollback()
         return jsonify({"error": "Hospital is not verified"}), 403
 
     if token.status != "Waiting":
+        db.session.rollback()
         return jsonify({
             "error": "Only waiting tokens can change priority"
         }), 400
@@ -1361,11 +1375,13 @@ def update_token_priority(token_id):
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
+        db.session.rollback()
         return jsonify({"error": "Invalid request data"}), 400
 
     new_priority = data.get("priority")
 
     if new_priority not in ["Normal", "Emergency"]:
+        db.session.rollback()
         return jsonify({"error": "Invalid priority"}), 400
 
     old_priority = token.priority
@@ -1402,15 +1418,6 @@ def update_token_priority(token_id):
     }), 200
 @app.route("/api/queue/<int:token_id>/status", methods=["PATCH"])
 def update_token_status(token_id):
-
-    try:
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
-
-    except OperationalError:
-        db.session.rollback()
-        return jsonify({
-            "error": "Queue is busy. Please retry."
-        }), 503
     user, error = authorize_user("admin")
 
     if error is not None:
@@ -1421,9 +1428,19 @@ def update_token_status(token_id):
             "error": "Unauthorized"
         }), 401
 
+    try:
+        db.session.execute(db.text("BEGIN IMMEDIATE"))
+
+    except OperationalError:
+        db.session.rollback()
+        return jsonify({
+            "error": "Queue is busy. Please retry."
+        }), 503
+
     token = db.session.get(QueueToken, token_id)
 
     if token is None:
+        db.session.rollback()
         return jsonify({
             "error": "Token not found"
         }), 404
@@ -1433,16 +1450,19 @@ def update_token_status(token_id):
     )
 
     if hospital is None:
+        db.session.rollback()
         return jsonify({
             "error": "Hospital not found"
         }), 404
 
     if hospital.admin_id != user.id:
+        db.session.rollback()
         return jsonify({
             "error": "Access denied to this hospital"
         }), 403
 
     if not hospital.is_verified:
+        db.session.rollback()
         return jsonify({
             "error": "Hospital is not verified"
         }), 403
@@ -1450,6 +1470,7 @@ def update_token_status(token_id):
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
+        db.session.rollback()
         return jsonify({
             "error": "Invalid request data"
         }), 400
@@ -1468,6 +1489,7 @@ def update_token_status(token_id):
     if new_status not in allowed_transitions.get(
         old_status, []
     ):
+        db.session.rollback()
         return jsonify({
             "error": "Invalid status transition",
             "current_status": old_status
@@ -1481,6 +1503,7 @@ def update_token_status(token_id):
         ).first()
 
         if ongoing_token is not None:
+            db.session.rollback()
             return jsonify({
                 "error": "Another consultation is already in progress"
             }), 409
@@ -1498,6 +1521,7 @@ def update_token_status(token_id):
         )
 
         if not waiting_tokens or waiting_tokens[0].id != token.id:
+            db.session.rollback()
             return jsonify({
                 "error": "Please follow the priority queue order"
             }), 409
@@ -2252,6 +2276,11 @@ def register_user():
     try:
         db.session.add(new_user)
         db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({
+            "error": "Email already registered"
+        }), 409
     except Exception:
         db.session.rollback()
         return jsonify({
@@ -3136,4 +3165,7 @@ def get_patient_doctors(department_id):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    port_env = os.getenv("PORT")
+    port = int(port_env) if port_env else 5000
+    host = "0.0.0.0" if port_env else "127.0.0.1"
+    app.run(host=host, port=port, debug=False)

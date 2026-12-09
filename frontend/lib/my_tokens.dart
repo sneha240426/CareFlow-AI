@@ -82,7 +82,7 @@ class _MyTokensPageState extends State<MyTokensPage> {
         final response = await http.get(
           Uri.parse('$baseUrl$path'),
           headers: {'Authorization': 'Bearer $sessionToken'},
-        ).timeout(const Duration(seconds: 20));
+        ).timeout(ApiConfig.requestTimeout);
 
         if (!mounted || AuthSession.token != sessionToken) return;
 

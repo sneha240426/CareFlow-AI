@@ -1,8 +1,10 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:frontend/main.dart';
 import 'package:frontend/welcome_page.dart';
 import 'package:frontend/login_page.dart';
+import 'package:frontend/register_page.dart';
 
 void main() {
   testWidgets('CareFlow AI welcome page loads successfully',
@@ -57,5 +59,25 @@ void main() {
     );
 
     expect(loginPage.role, 'admin');
+  });
+
+  testWidgets('Patient login validates empty credentials and opens register',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LoginPage(
+          role: 'patient',
+          onLoginSuccess: (_) {},
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Login'));
+    await tester.pump();
+    expect(find.text('Please enter email and password'), findsOneWidget);
+
+    await tester.tap(find.text('Create New Account'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RegisterPage), findsOneWidget);
   });
 }

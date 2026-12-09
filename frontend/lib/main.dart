@@ -142,7 +142,9 @@ class _CareFlowHomePageState extends State<CareFlowHomePage> {
         'query': query,
       });
 
-      final response = await http.get(url).timeout(const Duration(seconds: 20));
+      final response = await http
+          .get(url)
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
@@ -293,14 +295,23 @@ class _CareFlowHomePageState extends State<CareFlowHomePage> {
     });
 
     try {
-      final response = await http
-          .get(ApiConfig.uri('/'))
-          .timeout(const Duration(seconds: 10));
+      var response = await http
+          .get(ApiConfig.uri('/api/health'))
+          .timeout(ApiConfig.requestTimeout);
+
+      if (response.statusCode == 404) {
+        response = await http
+            .get(ApiConfig.uri('/api/hospitals'))
+            .timeout(ApiConfig.requestTimeout);
+      }
+
+      if (!mounted) return;
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
+        final data = ApiConfig.decodeJsonMap(response.body);
         setState(() {
-          backendStatus = data['message'] ?? 'Backend connected!';
+          backendStatus =
+              data?['message']?.toString() ?? 'CareFlow AI backend connected!';
         });
       } else {
         setState(() {
@@ -308,13 +319,16 @@ class _CareFlowHomePageState extends State<CareFlowHomePage> {
         });
       }
     } catch (error) {
+      if (!mounted) return;
       setState(() {
         backendStatus = 'Could not connect. Check that Flask is running.';
       });
     } finally {
-      setState(() {
-        isChecking = false;
-      });
+      if (mounted) {
+        setState(() {
+          isChecking = false;
+        });
+      }
     }
   }
 

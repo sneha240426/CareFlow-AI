@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +29,13 @@ class _LoginPageState extends State<LoginPage> {
   bool isLoading = false;
   bool hidePassword = true;
   String errorMessage = '';
+  String statusMessage = '';
+
+  @override
+  void initState() {
+    super.initState();
+    ApiConfig.warmUp();
+  }
 
   Future<void> login() async {
     final email = emailController.text.trim();
@@ -43,7 +51,20 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       isLoading = true;
       errorMessage = '';
+      statusMessage = '';
     });
+
+    Timer? coldStartNotice;
+    if (ApiConfig.isRemoteBackend) {
+      coldStartNotice = Timer(const Duration(seconds: 6), () {
+        if (mounted && isLoading) {
+          setState(() {
+            statusMessage =
+                'Waking up backend server... this may take up to a minute.';
+          });
+        }
+      });
+    }
 
     try {
       final response = await http
@@ -52,20 +73,25 @@ class _LoginPageState extends State<LoginPage> {
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'email': email, 'password': password}),
           )
-          .timeout(const Duration(seconds: 15));
-
-      final data = jsonDecode(response.body);
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
-      if (response.statusCode == 200) {
+      final data = ApiConfig.decodeJsonMap(response.body);
+
+      if (response.statusCode == 200 &&
+          data != null &&
+          data['token'] is String &&
+          (data['token'] as String).isNotEmpty) {
         if (data['role'] != widget.role) {
-          await http
-              .post(
-                ApiConfig.uri('/api/logout'),
-                headers: {'Authorization': 'Bearer ${data['token']}'},
-              )
-              .timeout(const Duration(seconds: 10));
+          try {
+            await http
+                .post(
+                  ApiConfig.uri('/api/logout'),
+                  headers: {'Authorization': 'Bearer ${data['token']}'},
+                )
+                .timeout(const Duration(seconds: 10));
+          } catch (_) {}
 
           if (!mounted) return;
 
@@ -75,15 +101,25 @@ class _LoginPageState extends State<LoginPage> {
           return;
         }
 
-        AuthSession.saveSession(Map<String, dynamic>.from(data));
+        AuthSession.saveSession(data);
         passwordController.clear();
 
-        widget.onLoginSuccess(Map<String, dynamic>.from(data));
+        widget.onLoginSuccess(data);
       } else {
         setState(() {
-          errorMessage = data['error'] ?? 'Login failed';
+          errorMessage = ApiConfig.extractErrorMessage(
+            response,
+            'Login failed',
+          );
         });
       }
+    } on TimeoutException {
+      if (!mounted) return;
+
+      setState(() {
+        errorMessage =
+            'Server request timed out while starting up. Please try again.';
+      });
     } catch (e) {
       if (!mounted) return;
 
@@ -91,9 +127,11 @@ class _LoginPageState extends State<LoginPage> {
         errorMessage = 'Unable to connect to server. Please try again.';
       });
     } finally {
+      coldStartNotice?.cancel();
       if (mounted) {
         setState(() {
           isLoading = false;
+          statusMessage = '';
         });
       }
     }
@@ -153,6 +191,7 @@ class _LoginPageState extends State<LoginPage> {
                       controller: emailController,
                       enabled: !isLoading,
                       keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: 'Email address',
                         prefixIcon: Icon(Icons.email),
@@ -164,6 +203,10 @@ class _LoginPageState extends State<LoginPage> {
                       controller: passwordController,
                       enabled: !isLoading,
                       obscureText: hidePassword,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) {
+                        if (!isLoading) login();
+                      },
                       decoration: InputDecoration(
                         labelText: 'Password',
                         prefixIcon: const Icon(Icons.lock),
@@ -183,6 +226,15 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    if (statusMessage.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          statusMessage,
+                          style: const TextStyle(color: Color(0xFF087F8C)),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     if (errorMessage.isNotEmpty)
                       Text(
                         errorMessage,

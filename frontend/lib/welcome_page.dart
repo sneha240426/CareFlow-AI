@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'api_config.dart';
+
 class WelcomePage extends StatefulWidget {
   final VoidCallback onPatientPressed;
   final VoidCallback onAdminPressed;
@@ -16,6 +18,12 @@ class WelcomePage extends StatefulWidget {
 
 class _WelcomePageState extends State<WelcomePage> {
   final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    ApiConfig.warmUp();
+  }
   final Map<String, GlobalKey> _sectionKeys = {
     'home': GlobalKey(),
     'about': GlobalKey(),

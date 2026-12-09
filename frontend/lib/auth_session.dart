@@ -12,15 +12,15 @@ class AuthSession {
   // Save login session
   static void saveSession(Map<String, dynamic> data) {
     token = data['token'] as String?;
-    userId = data['user_id'] as int?;
+    userId = (data['user_id'] as num?)?.toInt();
     name = data['name'] as String?;
     email = data['email'] as String?;
     role = data['role'] as String?;
 
-    final seconds = data['expires_in'] as int? ?? 0;
+    final seconds = (data['expires_in'] as num?)?.toInt() ?? 0;
 
     expiresAt = DateTime.now().add(
-    Duration(seconds: seconds),
+      Duration(seconds: seconds),
     );
   }
 
@@ -71,7 +71,7 @@ class AuthSession {
           headers: {
             'Authorization': 'Bearer $token',
           },
-        ).timeout(const Duration(seconds: 10));
+        ).timeout(ApiConfig.requestTimeout);
 
         revoked = response.statusCode == 200;
       }
