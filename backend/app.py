@@ -66,6 +66,44 @@ db.init_app(app)
 with app.app_context():
     db.create_all()
 
+    # Secure administrator bootstrap for hosted deployment.
+    import os as _admin_os
+    from models import User as _AdminUser
+    from werkzeug.security import generate_password_hash as _hash_password
+
+    admin_email = _admin_os.getenv("CAREFLOW_ADMIN_EMAIL", "").strip().lower()
+    admin_password = _admin_os.getenv("CAREFLOW_ADMIN_PASSWORD", "")
+
+    if admin_email or admin_password:
+        if (
+            not admin_email
+            or "@" not in admin_email
+            or len(admin_email) > 150
+            or not 12 <= len(admin_password) <= 128
+        ):
+            raise RuntimeError("Invalid admin bootstrap configuration")
+
+        existing_admin = _AdminUser.query.filter_by(
+            email=admin_email
+        ).first()
+
+        if existing_admin is None:
+            new_admin = _AdminUser()
+            new_admin.name = "CareFlow Admin"
+            new_admin.email = admin_email
+            new_admin.password_hash = _hash_password(admin_password)
+            new_admin.role = "admin"
+
+            try:
+                db.session.add(new_admin)
+                db.session.commit()
+                print("Hosted admin account created successfully.")
+            except Exception:
+                db.session.rollback()
+                raise
+        elif existing_admin.role != "admin":
+            raise RuntimeError("Admin email conflicts with existing account")
+
 
 @app.route("/")
 @app.route("/api/health", methods=["GET"])
