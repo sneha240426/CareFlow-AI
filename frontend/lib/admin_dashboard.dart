@@ -268,7 +268,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
                 const SizedBox(height: 8),
 
-                const Text('Statistics from your approved hospitals.'),
+                const Text('Queue statistics from approved hospitals, or activated DEMO hospitals when no approved hospitals exist. Demo records are simulations only.'),
 
                 const SizedBox(height: 16),
 

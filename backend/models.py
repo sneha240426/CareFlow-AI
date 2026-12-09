@@ -217,6 +217,13 @@ class DemoDepartment(db.Model):
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.String(500))
 
+    is_active = db.Column(
+        db.Boolean,
+        default=True,
+        nullable=False,
+        server_default=db.text("1")
+    )
+
 
 class DemoDoctor(db.Model):
     __tablename__ = "demo_doctors"
@@ -277,4 +284,5 @@ class DemoQueueToken(db.Model):
     status = db.Column(db.String(30), default="Waiting", nullable=False)
     priority = db.Column(db.String(20), default="Normal", nullable=False)
     created_at = db.Column(db.DateTime, default=utcnow_naive)
+    started_at = db.Column(db.DateTime, nullable=True)
     completed_at = db.Column(db.DateTime, nullable=True)

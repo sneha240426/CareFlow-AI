@@ -66,6 +66,42 @@ db.init_app(app)
 with app.app_context():
     db.create_all()
 
+    from sqlalchemy import inspect as inspect_schema
+
+    with db.engine.begin() as connection:
+        columns = {
+            column["name"]
+            for column in inspect_schema(connection).get_columns(
+                "demo_queue_tokens"
+            )
+        }
+
+        if "started_at" not in columns:
+            connection.execute(db.text(
+                "ALTER TABLE demo_queue_tokens "
+                "ADD COLUMN started_at TIMESTAMP"
+            ))
+            print("Demo queue timestamp schema upgraded")
+
+    # Preserve existing demo departments during schema upgrades.
+    from sqlalchemy import inspect
+
+    with db.engine.begin() as connection:
+        columns = {
+            column["name"]
+            for column in inspect(connection).get_columns(
+                "demo_departments"
+            )
+        }
+
+        if "is_active" not in columns:
+            connection.execute(db.text(
+                "ALTER TABLE demo_departments "
+                "ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
+            ))
+            print("Demo department schema upgraded.", flush=True)
+
+
     # Secure administrator bootstrap for hosted deployment.
     import os as _admin_os
     from models import User as _AdminUser
@@ -688,6 +724,8 @@ def get_admin_analytics():
         hospital.id for hospital in hospitals
     ]
 
+    token_model = QueueToken
+    demo_mode = False
     selected_hospital = request.args.get("hospital_id")
 
     if selected_hospital is not None:
@@ -698,12 +736,27 @@ def get_admin_analytics():
                 "error": "Invalid hospital ID"
             }), 400
 
-        if selected_hospital not in hospital_ids:
-            return jsonify({
-                "error": "Access denied to this hospital"
-            }), 403
+        if selected_hospital < 0:
+            demo_hospital = admin_demo_access(
+                user.id, -selected_hospital
+            )
 
-        hospital_ids = [selected_hospital]
+            if demo_hospital is None:
+                return jsonify({
+                    "error": "Hospital access denied"
+                }), 403
+
+            token_model = DemoQueueToken
+            demo_mode = True
+            hospital_ids = [demo_hospital.id]
+
+        else:
+            if selected_hospital not in hospital_ids:
+                return jsonify({
+                    "error": "Access denied to this hospital"
+                }), 403
+
+            hospital_ids = [selected_hospital]
 
     start_date = request.args.get("start_date")
     end_date = request.args.get("end_date")
@@ -734,19 +787,19 @@ def get_admin_analytics():
     tokens = []
 
     if hospital_ids:
-        query = QueueToken.query.filter(
-            QueueToken.hospital_id.in_(hospital_ids)
+        query = token_model.query.filter(
+            token_model.hospital_id.in_(hospital_ids)
         )
 
         if start:
             query = query.filter(
-                QueueToken.created_at >=
+                token_model.created_at >=
                 start - india_offset
             )
 
         if end:
             query = query.filter(
-                QueueToken.created_at <
+                token_model.created_at <
                 end + timedelta(days=1) - india_offset
             )
 
@@ -785,9 +838,9 @@ def get_admin_analytics():
 
             daily_counts[date_key] += 1
 
-        if token.created_at and token.started_at:
+        if token.created_at and getattr(token, "started_at", None):
             waiting_minutes = (
-                token.started_at - token.created_at
+                getattr(token, "started_at", None) - token.created_at
             ).total_seconds() / 60
 
             if waiting_minutes >= 0:
@@ -797,11 +850,11 @@ def get_admin_analytics():
 
         if (
             token.status == "Completed"
-            and token.started_at
+            and getattr(token, "started_at", None)
             and token.completed_at
         ):
             duration = (
-                token.completed_at - token.started_at
+                token.completed_at - getattr(token, "started_at", None)
             ).total_seconds() / 60
 
             if duration >= 0:
@@ -875,7 +928,11 @@ def get_admin_analytics():
         "end_date": end_date,
         "selected_hospital_id": selected_hospital,
         "timezone": "Asia/Kolkata",
-        "data_source": "College project demo records"
+        "demo": demo_mode,
+        "data_source": (
+            "Synthetic demonstration records"
+            if demo_mode else "Approved hospital records"
+        )
     }), 200
 @app.route("/api/admin/analytics/export", methods=["GET"])
 def export_admin_analytics():
@@ -901,6 +958,10 @@ def export_admin_analytics():
     writer.writerow(["CareFlow AI"])
     writer.writerow(["Hospital Analytics Report"])
     writer.writerow(["College Project Demonstration"])
+    writer.writerow([
+        "Data Mode",
+        "DEMO" if data.get("demo") else "Approved hospitals"
+    ])
     writer.writerow([])
 
     writer.writerow(["Report Information", "Value"])
@@ -1086,6 +1147,27 @@ def get_admin_dashboard():
             QueueToken.hospital_id.in_(hospital_ids)
         ).all()
 
+    demo_mode = False
+
+    if not approved_hospitals:
+        place_ids = [
+            hospital.place_id
+            for hospital in hospitals
+            if hospital.place_id
+        ]
+
+        demo_hospitals = DemoHospital.query.filter(
+            DemoHospital.place_id.in_(place_ids)
+        ).all()
+
+        demo_ids = [hospital.id for hospital in demo_hospitals]
+
+        if demo_ids:
+            demo_mode = True
+            tokens = DemoQueueToken.query.filter(
+                DemoQueueToken.hospital_id.in_(demo_ids)
+            ).all()
+
     total_patients = len({
         token.patient_id
         for token in tokens
@@ -1126,6 +1208,7 @@ def get_admin_dashboard():
     )
 
     return jsonify({
+        "demo": demo_mode,
         "admin_name": user.name,
         "registered_hospitals": len(hospitals),
         "approved_hospitals": len(approved_hospitals),
@@ -1372,6 +1455,145 @@ def get_admin_predictions(hospital_id):
             "Actual waiting time may vary."
         )
     }), 200
+
+
+@app.route(
+    "/api/admin/demo/predictions/<int:hospital_id>",
+    methods=["GET"]
+)
+def get_admin_demo_predictions(hospital_id):
+
+    import json
+    from pathlib import Path
+
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({
+            "error": "Unauthorized"
+        }), 401
+
+    hospital = admin_demo_access(user.id, hospital_id)
+
+    if hospital is None:
+        return jsonify({"error": "Hospital access denied"}), 403
+
+    active_tokens = DemoQueueToken.query.filter(
+        DemoQueueToken.hospital_id == hospital_id,
+        DemoQueueToken.status.in_([
+            "Waiting",
+            "In Progress"
+        ])
+    ).all()
+
+    active_tokens.sort(
+        key=lambda token: (
+            0 if token.status == "In Progress"
+            else 1 if token.priority == "Emergency"
+            else 2,
+            token.token_number
+        )
+    )
+
+    avg_consultation_minutes = round(
+        sum(get_consultation_duration(t, demo=True) for t in active_tokens) / len(active_tokens), 2
+    ) if active_tokens else None
+
+    hour_of_day = (
+        utcnow_naive()
+        + timedelta(hours=5, minutes=30)
+    ).hour
+
+    predictions = []
+
+    for index, token in enumerate(active_tokens):
+
+        patients_ahead = index
+
+        ahead_tokens = active_tokens[:index]
+
+        if token.status == "In Progress":
+            patients_ahead = 0
+            estimated_wait = 0
+            prediction_method = "queue_rule"
+        else:
+            estimated_wait, prediction_method = (
+                calculate_queue_prediction(
+                    ahead_tokens, hour_of_day, demo=True
+                )
+            )
+
+        predictions.append({
+            "token_id": token.id,
+            "token_number": token.token_number,
+            "status": token.status,
+            "priority": token.priority,
+            "patients_ahead": patients_ahead,
+            "estimated_wait_minutes": estimated_wait,
+            "prediction_method": prediction_method,
+            "consultation_duration_minutes": round(
+                sum(get_consultation_duration(t, demo=True) for t in ahead_tokens) / len(ahead_tokens), 2
+            ) if ahead_tokens and token.status == "Waiting" else None
+        })
+
+    waiting_count = sum(
+        1 for token in active_tokens
+        if token.status == "Waiting"
+    )
+
+    emergency_count = sum(
+        1 for token in active_tokens
+        if token.status == "Waiting"
+        and token.priority == "Emergency"
+    )
+
+    in_progress_count = sum(
+        1 for token in active_tokens
+        if token.status == "In Progress"
+    )
+
+    metrics_file = (
+        Path(__file__).resolve().parent
+        / "ml"
+        / "model_metrics.json"
+    )
+
+    model_metrics = None
+
+    try:
+        with metrics_file.open(
+            "r", encoding="utf-8"
+        ) as file:
+            model_metrics = json.load(file)
+
+    except (OSError, ValueError):
+        app.logger.warning(
+            "ML model metrics unavailable"
+        )
+
+    return jsonify({
+        "hospital_id": hospital.id,
+        "hospital_name": hospital.name + " (DEMO)",
+        "demo": True,
+        "algorithm": "Random Forest Regression",
+        "prediction_source": "synthetic_demo",
+        "waiting_count": waiting_count,
+        "emergency_count": emergency_count,
+        "in_progress_count": in_progress_count,
+        "avg_consultation_minutes": avg_consultation_minutes,
+        "consultation_duration_source": "configured_doctors_with_demo_default",
+        "predictions": predictions,
+        "model_metrics": model_metrics,
+        "disclaimer": (
+            "Model trained on synthetic data. "
+            "Actual waiting time may vary."
+        )
+    }), 200
+
+
 @app.route("/api/queue/<int:token_id>/priority", methods=["PATCH"])
 def update_token_priority(token_id):
     user, error = authorize_user("admin")
@@ -1844,7 +2066,7 @@ def get_demo_departments(hospital_id):
     if demo_hospital is None:
         return jsonify({"error": "Demo hospital not found"}), 404
 
-    departments = DemoDepartment.query.filter_by(hospital_id=hospital_id).order_by(DemoDepartment.name).all()
+    departments = DemoDepartment.query.filter_by(hospital_id=hospital_id, is_active=True).order_by(DemoDepartment.name).all()
     return jsonify([
         {
             "department_id": department.id,
@@ -1862,6 +2084,11 @@ def get_demo_doctors(department_id):
     _, error = authorize_user("patient")
     if error is not None:
         return error
+
+    department = db.session.get(DemoDepartment, department_id)
+
+    if department is None or not department.is_active:
+        return jsonify({"error": "Demo department unavailable"}), 404
 
     doctors = DemoDoctor.query.filter_by(
         department_id=department_id,
@@ -1910,6 +2137,9 @@ def create_demo_queue_token():
         doctor = db.session.get(DemoDoctor, doctor_id)
         if department is None or department.hospital_id != hospital_id:
             return jsonify({"error": "Demo department does not belong to this hospital"}), 400
+        if not department.is_active:
+            return jsonify({"error": "Selected demo department is inactive"}), 409
+
         if doctor is None or doctor.department_id != department_id or not doctor.is_available:
             return jsonify({"error": "Demo doctor is unavailable"}), 409
 
@@ -3444,6 +3674,8 @@ def admin_demo_catalog(hospital_id):
                     "department_id": department.id,
                     "name": department.name,
                     "description": department.description,
+                    "is_active": department.is_active,
+                    "demo": True,
                     "doctors": [
                         {
                             "doctor_id": doctor.id,
@@ -3489,9 +3721,59 @@ def admin_demo_catalog(hospital_id):
             department = DemoDepartment()
             department.hospital_id = hospital_id
             department.name = name
-            department.description = "Synthetic demonstration department"
+            description = data.get(
+                "description", "Synthetic demonstration department"
+            )
+
+            if not isinstance(description, str) or len(description) > 500:
+                return jsonify({"error": "Invalid description"}), 400
+
+            department.description = description.strip()
+            department.is_active = True
 
             db.session.add(department)
+
+        elif action == "update_department":
+            department_id = data.get("department_id")
+
+            if type(department_id) is not int or department_id <= 0:
+                return jsonify({"error": "Invalid department ID"}), 400
+
+            department = db.session.get(DemoDepartment, department_id)
+
+            if department is None or department.hospital_id != hospital_id:
+                return jsonify({"error": "Department access denied"}), 403
+
+            name = data.get("name", department.name)
+            description = data.get("description", department.description or "")
+            active = data.get("is_active", department.is_active)
+
+            if not isinstance(name, str):
+                return jsonify({"error": "Invalid department name"}), 400
+
+            name = " ".join(name.split())
+
+            if not 1 <= len(name) <= 100:
+                return jsonify({"error": "Invalid department name"}), 400
+
+            if not isinstance(description, str) or len(description) > 500:
+                return jsonify({"error": "Invalid description"}), 400
+
+            if type(active) is not bool:
+                return jsonify({"error": "Invalid active status"}), 400
+
+            duplicate = DemoDepartment.query.filter(
+                DemoDepartment.hospital_id == hospital_id,
+                DemoDepartment.id != department_id,
+                db.func.lower(DemoDepartment.name) == name.lower()
+            ).first()
+
+            if duplicate:
+                return jsonify({"error": "Department already exists"}), 409
+
+            department.name = name
+            department.description = description.strip()
+            department.is_active = active
 
         elif action == "add_doctor":
             department_id = data.get("department_id")
@@ -3579,6 +3861,56 @@ def admin_demo_catalog(hospital_id):
             if type(duration) is not int or not 1 <= duration <= 120:
                 return jsonify({"error": "Invalid duration"}), 400
 
+            name = data.get("name", doctor.name)
+            specialization = data.get(
+                "specialization", doctor.specialization
+            )
+            qualification = data.get(
+                "qualification", doctor.qualification or ""
+            )
+
+            if not isinstance(name, str):
+                return jsonify({"error": "Invalid doctor name"}), 400
+
+            name = " ".join(name.split())
+
+            if not name.lower().startswith("demo "):
+                name = "Demo " + name
+
+            if not 6 <= len(name) <= 150:
+                return jsonify({"error": "Invalid doctor name"}), 400
+
+            if not isinstance(specialization, str):
+                return jsonify({"error": "Invalid specialization"}), 400
+
+            specialization = specialization.strip()
+
+            if not 1 <= len(specialization) <= 150:
+                return jsonify({"error": "Invalid specialization"}), 400
+
+            if not isinstance(qualification, str):
+                return jsonify({"error": "Invalid qualification"}), 400
+
+            qualification = qualification.strip()
+
+            if not qualification.lower().startswith("demo "):
+                qualification = "Demo " + qualification
+
+            if len(qualification) > 150:
+                return jsonify({"error": "Invalid qualification"}), 400
+
+            duplicate = DemoDoctor.query.filter(
+                DemoDoctor.department_id == doctor.department_id,
+                DemoDoctor.id != doctor.id,
+                db.func.lower(DemoDoctor.name) == name.lower()
+            ).first()
+
+            if duplicate:
+                return jsonify({"error": "Doctor already exists"}), 409
+
+            doctor.name = name
+            doctor.specialization = specialization
+            doctor.qualification = qualification
             doctor.is_available = available
             doctor.avg_consultation_minutes = duration
 
@@ -3792,6 +4124,9 @@ def admin_demo_queue_management(hospital_id):
                 }), 409
 
             token.status = "In Progress"
+            token.started_at = datetime.now(
+                timezone.utc
+            ).replace(tzinfo=None)
 
         elif action == "complete":
 

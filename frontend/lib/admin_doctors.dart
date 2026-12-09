@@ -21,6 +21,8 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
   List<dynamic> doctors = [];
 
   int? selectedHospitalId;
+
+  bool get demoMode => (selectedHospitalId ?? 0) < 0;
   int? selectedDepartmentId;
 
   bool isLoading = true;
@@ -69,7 +71,7 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
     final response = await http.get(
       Uri.parse('$baseUrl$path'),
       headers: headers,
-    ).timeout(const Duration(seconds: 20));
+    ).timeout(ApiConfig.requestTimeout);
 
     if (response.statusCode != 200) {
       throw Exception(apiError(response));
@@ -97,12 +99,22 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
 
     try {
       final data = await getList('/api/admin/hospitals');
+      final demoHospitals = await getList('/api/admin/demo/hospitals');
+
+      for (final hospital in demoHospitals) {
+        data.add({
+          'hospital_id': -(hospital['demo_hospital_id'] as int),
+          'name': "${hospital['name']} (DEMO)",
+          'is_verified': false,
+          'demo': true,
+        });
+      }
 
       if (!mounted) return;
 
       setState(() {
         hospitals = data.where(
-          (h) => h['is_verified'] == true,
+          (h) => h['is_verified'] == true || h['demo'] == true,
         ).toList();
 
         if (!hospitals.any(
@@ -139,7 +151,9 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
 
     try {
       final data = await getList(
-        '/api/admin/departments/$hospitalId',
+        hospitalId < 0
+            ? '/api/admin/demo/catalog/${-hospitalId}'
+            : '/api/admin/departments/$hospitalId',
       );
 
       if (!mounted) return;
@@ -178,9 +192,31 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
     });
 
     try {
-      final data = await getList(
-        '/api/admin/doctors/$departmentId',
-      );
+      final hospitalId = selectedHospitalId;
+      if (hospitalId == null) return;
+
+      final List<dynamic> data;
+
+      if (hospitalId < 0) {
+        final catalog = await getList(
+          '/api/admin/demo/catalog/${-hospitalId}',
+        );
+
+        data = [
+          for (final department in catalog)
+            if (department['department_id'] == departmentId)
+              ...department['doctors'] as List,
+        ];
+      } else {
+        data = await getList(
+          '/api/admin/doctors/$departmentId',
+        );
+      }
+
+      if (selectedHospitalId != hospitalId ||
+          selectedDepartmentId != departmentId) {
+        return;
+      }
 
       if (!mounted) return;
 
@@ -315,7 +351,8 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
                           'Qualification (Optional)',
                           requiredField: false,
                         ),
-                        numberField(
+                        if (!demoMode)
+                          numberField(
                           experienceController,
                           'Experience (Years)',
                           0,
@@ -425,25 +462,55 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
         throw Exception('Session expired. Please log in.');
       }
 
+      final hospitalId = selectedHospitalId;
+      if (hospitalId == null) return;
+
+      final demo = hospitalId < 0;
+
       final uri = Uri.parse(
-        doctorId == null
-            ? '$baseUrl/api/admin/doctors'
-            : '$baseUrl/api/admin/doctors/$doctorId',
+        demo
+            ? '$baseUrl/api/admin/demo/catalog/${-hospitalId}'
+            : doctorId == null
+                ? '$baseUrl/api/admin/doctors'
+                : '$baseUrl/api/admin/doctors/$doctorId',
       );
 
+      final payload = <String, dynamic>{...data};
+
+      if (demo) {
+        payload.remove('experience_years');
+        payload['action'] = doctorId == null
+            ? 'add_doctor'
+            : 'update_doctor';
+
+        if (doctorId != null) {
+          payload['doctor_id'] = doctorId;
+
+          final current = doctors.firstWhere(
+            (d) => d['doctor_id'] == doctorId,
+          );
+
+          payload['avg_consultation_minutes'] ??=
+              current['avg_consultation_minutes'];
+
+          payload['is_available'] ??=
+              current['is_available'];
+        }
+      }
+
       final response = await (
-        doctorId == null
+        demo || doctorId == null
             ? http.post(
                 uri,
                 headers: headers,
-                body: jsonEncode(data),
+                body: jsonEncode(payload),
               )
             : http.patch(
                 uri,
                 headers: headers,
-                body: jsonEncode(data),
+                body: jsonEncode(payload),
               )
-      ).timeout(const Duration(seconds: 20));
+      ).timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
@@ -780,7 +847,7 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
                           child: Padding(
                             padding: EdgeInsets.all(24),
                             child: Text(
-                              'No approved hospitals available.',
+                              'No approved or activated demo hospitals available.',
                               textAlign: TextAlign.center,
                             ),
                           ),
@@ -821,6 +888,18 @@ class _AdminDoctorsPageState extends State<AdminDoctorsPage> {
                         ),
 
                         const SizedBox(height: 16),
+
+                        if (demoMode)
+                          Card(
+                            color: Colors.orange.shade50,
+                            child: const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text(
+                                'DEMO MODE: Synthetic doctor profiles. '
+                                'Not real medical appointments.',
+                              ),
+                            ),
+                          ),
 
                         if (departments.isEmpty)
                           const Card(

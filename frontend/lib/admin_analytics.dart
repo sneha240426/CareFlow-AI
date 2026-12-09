@@ -74,7 +74,7 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
 
       final response = await http
           .get(Uri.parse('$baseUrl/api/admin/hospitals'), headers: headers)
-          .timeout(const Duration(seconds: 20));
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
@@ -88,6 +88,33 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
           .map((item) => Map<String, dynamic>.from(item))
           .where((item) => item['is_verified'] == true)
           .toList();
+
+      final demoResponse = await http.get(
+        Uri.parse('$baseUrl/api/admin/demo/hospitals'),
+        headers: headers,
+      ).timeout(ApiConfig.requestTimeout);
+
+      if (!mounted) return;
+
+      if (demoResponse.statusCode != 200) {
+        throw Exception('Unable to load demo hospitals.');
+      }
+
+      final demoHospitals = jsonDecode(demoResponse.body) as List;
+
+      final hasApproved = hospitals.isNotEmpty;
+
+      for (final hospital in demoHospitals) {
+        hospitals.add({
+          'hospital_id': -(hospital['demo_hospital_id'] as int),
+          'name': "${hospital['name']} (DEMO)",
+          'demo': true,
+        });
+      }
+
+      if (!hasApproved && hospitals.isNotEmpty) {
+        selectedHospital = hospitals.first['hospital_id'] as int;
+      }
 
       hospitalsReady = true;
 
@@ -133,7 +160,7 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
 
       final response = await http
           .get(uri, headers: headers)
-          .timeout(const Duration(seconds: 20));
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
@@ -200,7 +227,7 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
 
       final response = await http
           .get(uri, headers: headers)
-          .timeout(const Duration(seconds: 30));
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 

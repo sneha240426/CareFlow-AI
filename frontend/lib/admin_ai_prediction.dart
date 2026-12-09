@@ -69,14 +69,33 @@ class _AdminAIPredictionPageState extends State<AdminAIPredictionPage> {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl/api/admin/hospitals'), headers: headers)
-          .timeout(const Duration(seconds: 20));
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
 
+        final demoResponse = await http.get(
+          Uri.parse('$baseUrl/api/admin/demo/hospitals'),
+          headers: headers,
+        ).timeout(ApiConfig.requestTimeout);
+
+        if (!mounted) return;
+
+        if (demoResponse.statusCode != 200) {
+          throw Exception('Unable to load demo hospitals');
+        }
+
         hospitals = data.where((h) => h['is_verified'] == true).toList();
+
+        for (final hospital in jsonDecode(demoResponse.body) as List) {
+          hospitals.add({
+            'hospital_id': -(hospital['demo_hospital_id'] as int),
+            'name': "${hospital['name']} (DEMO)",
+            'demo': true,
+          });
+        }
 
         selectedHospitalId = hospitals.isNotEmpty
             ? hospitals.first['hospital_id'] as int
@@ -124,10 +143,14 @@ class _AdminAIPredictionPageState extends State<AdminAIPredictionPage> {
     try {
       final response = await http
           .get(
-            Uri.parse('$baseUrl/api/admin/predictions/$hospitalId'),
+            Uri.parse(
+              hospitalId < 0
+                  ? '$baseUrl/api/admin/demo/predictions/${-hospitalId}'
+                  : '$baseUrl/api/admin/predictions/$hospitalId',
+            ),
             headers: headers,
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(ApiConfig.requestTimeout);
 
       if (!mounted || selectedHospitalId != hospitalId) {
         return;
@@ -511,7 +534,7 @@ class _AdminAIPredictionPageState extends State<AdminAIPredictionPage> {
                         const Card(
                           child: Padding(
                             padding: EdgeInsets.all(20),
-                            child: Text('No approved hospitals available.'),
+                            child: Text('No approved or activated demo hospitals available.'),
                           ),
                         ),
                       if (refreshing) ...[

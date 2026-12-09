@@ -70,17 +70,38 @@ class _AdminQueuePageState extends State<AdminQueuePage> {
       final response = await http.get(
         Uri.parse('$baseUrl/api/admin/hospitals'),
         headers: headers,
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(ApiConfig.requestTimeout);
 
       final data = jsonDecode(response.body);
 
       if (!mounted) return;
 
       if (response.statusCode == 200) {
+        final demoResponse = await http.get(
+          Uri.parse('$baseUrl/api/admin/demo/hospitals'),
+          headers: headers,
+        ).timeout(ApiConfig.requestTimeout);
+
+        if (demoResponse.statusCode != 200) {
+          throw Exception('Unable to load demo hospitals');
+        }
+
+        final combined = (data as List)
+            .where((h) => h['is_verified'] == true)
+            .toList();
+
+        for (final hospital in jsonDecode(demoResponse.body) as List) {
+          combined.add({
+            'hospital_id': -(hospital['demo_hospital_id'] as int),
+            'name': "${hospital['name']} (DEMO)",
+            'demo': true,
+          });
+        }
+
+        if (!mounted) return;
+
         setState(() {
-          hospitals = (data as List)
-              .where((h) => h['is_verified'] == true)
-              .toList();
+          hospitals = combined;
 
           selectedHospitalId = hospitals.isNotEmpty
               ? hospitals.first['hospital_id'] as int
@@ -120,9 +141,13 @@ class _AdminQueuePageState extends State<AdminQueuePage> {
 
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/api/queue/$hospitalId'),
+        Uri.parse(
+          hospitalId < 0
+              ? '$baseUrl/api/admin/demo/manage-queue/${-hospitalId}'
+              : '$baseUrl/api/queue/$hospitalId',
+        ),
         headers: headers,
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(ApiConfig.requestTimeout);
 
       final data = jsonDecode(response.body);
 
@@ -130,7 +155,9 @@ class _AdminQueuePageState extends State<AdminQueuePage> {
 
       setState(() {
         if (response.statusCode == 200) {
-          tokens = data as List<dynamic>;
+          tokens = hospitalId < 0
+              ? data['tokens'] as List<dynamic>
+              : data as List<dynamic>;
         } else {
           tokens = [];
           error = data['error'] ?? 'Unable to load queue.';
@@ -161,13 +188,41 @@ class _AdminQueuePageState extends State<AdminQueuePage> {
     });
 
     try {
-      final response = await http.patch(
-        Uri.parse('$baseUrl/api/queue/$tokenId/status'),
-        headers: headers,
-        body: jsonEncode({
-          'status': newStatus,
-        }),
-      ).timeout(const Duration(seconds: 30));
+      final hospitalId = selectedHospitalId;
+      if (hospitalId == null) return;
+
+      final demo = hospitalId < 0;
+
+      final actions = {
+        'In Progress': 'start',
+        'Completed': 'complete',
+        'Cancelled': 'cancel',
+      };
+
+      final action = actions[newStatus];
+
+      if (demo && action == null) {
+        throw Exception('Invalid demo status transition');
+      }
+
+      final response = await (
+        demo
+            ? http.post(
+                Uri.parse(
+                  '$baseUrl/api/admin/demo/manage-queue/${-hospitalId}',
+                ),
+                headers: headers,
+                body: jsonEncode({
+                  'token_id': tokenId,
+                  'action': action,
+                }),
+              )
+            : http.patch(
+                Uri.parse('$baseUrl/api/queue/$tokenId/status'),
+                headers: headers,
+                body: jsonEncode({'status': newStatus}),
+              )
+      ).timeout(ApiConfig.requestTimeout);
 
       final data = jsonDecode(response.body);
 
@@ -217,13 +272,28 @@ class _AdminQueuePageState extends State<AdminQueuePage> {
     });
 
     try {
-      final response = await http.patch(
-        Uri.parse('$baseUrl/api/queue/$tokenId/priority'),
-        headers: headers,
-        body: jsonEncode({
-          'priority': newPriority,
-        }),
-      ).timeout(const Duration(seconds: 30));
+      final hospitalId = selectedHospitalId;
+      if (hospitalId == null) return;
+
+      final response = await (
+        hospitalId < 0
+            ? http.post(
+                Uri.parse(
+                  '$baseUrl/api/admin/demo/manage-queue/${-hospitalId}',
+                ),
+                headers: headers,
+                body: jsonEncode({
+                  'token_id': tokenId,
+                  'action': 'priority',
+                  'priority': newPriority,
+                }),
+              )
+            : http.patch(
+                Uri.parse('$baseUrl/api/queue/$tokenId/priority'),
+                headers: headers,
+                body: jsonEncode({'priority': newPriority}),
+              )
+      ).timeout(ApiConfig.requestTimeout);
 
       final data = jsonDecode(response.body);
 
@@ -562,7 +632,7 @@ class _AdminQueuePageState extends State<AdminQueuePage> {
                         child: Padding(
                           padding: EdgeInsets.all(20),
                           child: Text(
-                            'No approved hospitals available.',
+                            'No approved or activated demo hospitals available.',
                           ),
                         ),
                       ),

@@ -71,7 +71,7 @@ class _AdminDepartmentsPageState
       final response = await http.get(
         Uri.parse('$baseUrl/api/admin/hospitals'),
         headers: headers,
-      ).timeout(const Duration(seconds: 20));
+      ).timeout(ApiConfig.requestTimeout);
 
       if (response.statusCode != 200) {
         throw Exception(apiError(response));
@@ -82,6 +82,25 @@ class _AdminDepartmentsPageState
       final approved = data.where(
         (hospital) => hospital['is_verified'] == true,
       ).toList();
+
+      final demoResponse = await http.get(
+        Uri.parse('$baseUrl/api/admin/demo/hospitals'),
+        headers: headers,
+      ).timeout(ApiConfig.requestTimeout);
+
+      if (demoResponse.statusCode != 200) {
+        throw Exception(apiError(demoResponse));
+      }
+
+      final demoHospitals = jsonDecode(demoResponse.body) as List;
+
+      for (final hospital in demoHospitals) {
+        approved.add({
+          'hospital_id': -(hospital['demo_hospital_id'] as int),
+          'name': "${hospital['name']} (DEMO)",
+          'demo': true,
+        });
+      }
 
       if (!mounted) return;
 
@@ -129,10 +148,12 @@ class _AdminDepartmentsPageState
     try {
       final response = await http.get(
         Uri.parse(
-          '$baseUrl/api/admin/departments/$hospitalId',
+          hospitalId < 0
+              ? '$baseUrl/api/admin/demo/catalog/${-hospitalId}'
+              : '$baseUrl/api/admin/departments/$hospitalId',
         ),
         headers: headers,
-      ).timeout(const Duration(seconds: 20));
+      ).timeout(ApiConfig.requestTimeout);
 
       if (response.statusCode != 200) {
         throw Exception(apiError(response));
@@ -295,25 +316,44 @@ class _AdminDepartmentsPageState
         throw Exception('Session expired. Please log in.');
       }
 
+      final hospitalId = selectedHospitalId;
+      if (hospitalId == null) return;
+
+      final demo = hospitalId < 0;
+
       final uri = Uri.parse(
-        departmentId == null
-            ? '$baseUrl/api/admin/departments'
-            : '$baseUrl/api/admin/departments/$departmentId',
+        demo
+            ? '$baseUrl/api/admin/demo/catalog/${-hospitalId}'
+            : departmentId == null
+                ? '$baseUrl/api/admin/departments'
+                : '$baseUrl/api/admin/departments/$departmentId',
       );
 
+      final payload = demo
+          ? <String, dynamic>{
+              ...data,
+              'action': departmentId == null
+                  ? 'add_department'
+                  : 'update_department',
+              'department_id': ?departmentId,
+            }
+          : data;
+
+      if (demo) payload.remove('hospital_id');
+
       final response = await (
-        departmentId == null
+        demo || departmentId == null
             ? http.post(
                 uri,
                 headers: headers,
-                body: jsonEncode(data),
+                body: jsonEncode(payload),
               )
             : http.patch(
                 uri,
                 headers: headers,
-                body: jsonEncode(data),
+                body: jsonEncode(payload),
               )
-      ).timeout(const Duration(seconds: 20));
+      ).timeout(ApiConfig.requestTimeout);
 
       if (!mounted) return;
 
@@ -593,8 +633,8 @@ class _AdminDepartmentsPageState
                           child: Padding(
                             padding: EdgeInsets.all(24),
                             child: Text(
-                              'No approved hospitals available. '
-                              'Register a hospital and obtain approval first.',
+                              'No approved or activated demo hospitals available. '
+                              'Obtain approval or activate Demo Hospital Management.',
                               textAlign: TextAlign.center,
                             ),
                           ),
@@ -631,6 +671,18 @@ class _AdminDepartmentsPageState
                         ),
 
                         const SizedBox(height: 20),
+
+                        if ((selectedHospitalId ?? 0) < 0)
+                          Card(
+                            color: Colors.orange.shade50,
+                            child: const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text(
+                                'DEMO MODE: Simulated departments only. '
+                                'Not an approved hospital service.',
+                              ),
+                            ),
+                          ),
 
                         Row(
                           children: [
