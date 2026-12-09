@@ -2058,11 +2058,30 @@ def get_my_demo_tokens():
 
 @app.route("/api/admin/demo/queues", methods=["GET"])
 def get_admin_demo_queues():
-    _, error = authorize_user("admin")
+    user, error = authorize_user("admin")
     if error is not None:
         return error
 
-    tokens = DemoQueueToken.query.order_by(
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    registered = Hospital.query.filter_by(
+        admin_id=user.id
+    ).all()
+
+    place_ids = [
+        h.place_id for h in registered if h.place_id
+    ]
+
+    hospitals = DemoHospital.query.filter(
+        DemoHospital.place_id.in_(place_ids)
+    ).all()
+
+    hospital_ids = [h.id for h in hospitals]
+
+    tokens = DemoQueueToken.query.filter(
+        DemoQueueToken.hospital_id.in_(hospital_ids)
+    ).order_by(
         DemoQueueToken.created_at.desc()
     ).limit(200).all()
     result = []
@@ -3208,6 +3227,688 @@ def get_patient_doctors(department_id):
 
 
 
+
+
+
+@app.route("/api/admin/demo/hospitals", methods=["GET"])
+def get_admin_demo_hospitals():
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    registered = Hospital.query.filter_by(
+        admin_id=user.id
+    ).all()
+
+    place_ids = [
+        hospital.place_id
+        for hospital in registered
+        if hospital.place_id
+    ]
+
+    if not place_ids:
+        return jsonify([]), 200
+
+    hospitals = DemoHospital.query.filter(
+        DemoHospital.place_id.in_(place_ids)
+    ).order_by(DemoHospital.name).all()
+
+    result = []
+
+    for hospital in hospitals:
+        result.append({
+            "demo_hospital_id": hospital.id,
+            "name": hospital.name,
+            "address": hospital.address,
+            "demo": True,
+            "department_count":
+                DemoDepartment.query.filter_by(
+                    hospital_id=hospital.id
+                ).count(),
+            "token_count":
+                DemoQueueToken.query.filter_by(
+                    hospital_id=hospital.id
+                ).count()
+        })
+
+    return jsonify(result), 200
+
+
+
+@app.route("/api/admin/demo/activate", methods=["POST"])
+def activate_admin_demo_hospital():
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    user_id = user.id
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request"}), 400
+
+    if data.get("confirmed") is not True:
+        return jsonify({"error": "Demo confirmation required"}), 400
+
+    hospital_id = data.get("hospital_id")
+
+    if type(hospital_id) is not int or hospital_id <= 0:
+        return jsonify({"error": "Invalid hospital ID"}), 400
+
+    try:
+        db.session.rollback()
+        db.session.execute(db.text("BEGIN IMMEDIATE"))
+
+        hospital = db.session.get(Hospital, hospital_id)
+
+        if hospital is None or hospital.admin_id != user_id:
+            return jsonify({"error": "Hospital access denied"}), 403
+
+        if not hospital.place_id:
+            return jsonify({"error": "Hospital provider ID missing"}), 400
+
+        demo = DemoHospital.query.filter_by(
+            place_id=hospital.place_id
+        ).first()
+
+        if demo is None:
+            demo = DemoHospital()
+            demo.place_id = hospital.place_id
+            demo.name = hospital.name
+            demo.address = hospital.address
+            demo.latitude = hospital.latitude
+            demo.longitude = hospital.longitude
+
+            db.session.add(demo)
+            db.session.flush()
+
+        departments = [
+            ("General Medicine", "Demo General Physician"),
+            ("Cardiology", "Demo Cardiologist"),
+            ("Pediatrics", "Demo Pediatrician"),
+            ("Emergency", "Demo Emergency Physician")
+        ]
+
+        for department_name, doctor_name in departments:
+
+            department = DemoDepartment.query.filter_by(
+                hospital_id=demo.id,
+                name=department_name
+            ).first()
+
+            if department is None:
+                department = DemoDepartment()
+                department.hospital_id = demo.id
+                department.name = department_name
+                department.description = "Synthetic demonstration department"
+
+                db.session.add(department)
+                db.session.flush()
+
+            doctor = DemoDoctor.query.filter_by(
+                department_id=department.id,
+                name=doctor_name
+            ).first()
+
+            if doctor is None:
+                doctor = DemoDoctor()
+                doctor.department_id = department.id
+                doctor.name = doctor_name
+                doctor.specialization = department_name
+                doctor.qualification = "Synthetic demonstration profile"
+                doctor.avg_consultation_minutes = 10
+                doctor.is_available = True
+
+                db.session.add(doctor)
+
+        demo_id = demo.id
+        db.session.commit()
+
+        return jsonify({
+            "message": "Demo hospital activated successfully",
+            "demo_hospital_id": demo_id,
+            "demo": True,
+            "notice": "College simulation only. No real hospital approval or appointment."
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Admin demo activation failed")
+        return jsonify({"error": "Demo activation failed"}), 500
+
+    finally:
+        db.session.rollback()
+
+
+
+def admin_demo_access(user_id, hospital_id):
+    demo = db.session.get(DemoHospital, hospital_id)
+
+    if demo is None:
+        return None
+
+    registered = Hospital.query.filter_by(
+        admin_id=user_id,
+        place_id=demo.place_id
+    ).first()
+
+    return demo if registered is not None else None
+
+
+@app.route(
+    "/api/admin/demo/catalog/<int:hospital_id>",
+    methods=["GET", "POST"]
+)
+def admin_demo_catalog(hospital_id):
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    user_id = user.id
+
+    try:
+        if request.method == "POST":
+            db.session.rollback()
+            db.session.execute(db.text("BEGIN IMMEDIATE"))
+
+        hospital = admin_demo_access(user_id, hospital_id)
+
+        if hospital is None:
+            return jsonify({"error": "Hospital access denied"}), 403
+
+        if request.method == "GET":
+            departments = DemoDepartment.query.filter_by(
+                hospital_id=hospital_id
+            ).order_by(DemoDepartment.name).all()
+
+            result = []
+
+            for department in departments:
+                doctors = DemoDoctor.query.filter_by(
+                    department_id=department.id
+                ).order_by(DemoDoctor.name).all()
+
+                result.append({
+                    "department_id": department.id,
+                    "name": department.name,
+                    "description": department.description,
+                    "doctors": [
+                        {
+                            "doctor_id": doctor.id,
+                            "name": doctor.name,
+                            "specialization": doctor.specialization,
+                            "qualification": doctor.qualification,
+                            "avg_consultation_minutes":
+                                doctor.avg_consultation_minutes,
+                            "is_available": doctor.is_available
+                        }
+                        for doctor in doctors
+                    ]
+                })
+
+            return jsonify(result), 200
+
+        data = request.get_json(silent=True)
+
+        if not isinstance(data, dict):
+            return jsonify({"error": "Invalid request"}), 400
+
+        action = data.get("action")
+
+        if action == "add_department":
+            name = data.get("name")
+
+            if not isinstance(name, str):
+                return jsonify({"error": "Invalid department name"}), 400
+
+            name = " ".join(name.split())
+
+            if not 1 <= len(name) <= 100:
+                return jsonify({"error": "Invalid department name"}), 400
+
+            existing = DemoDepartment.query.filter(
+                DemoDepartment.hospital_id == hospital_id,
+                db.func.lower(DemoDepartment.name) == name.lower()
+            ).first()
+
+            if existing:
+                return jsonify({"error": "Department already exists"}), 409
+
+            department = DemoDepartment()
+            department.hospital_id = hospital_id
+            department.name = name
+            department.description = "Synthetic demonstration department"
+
+            db.session.add(department)
+
+        elif action == "add_doctor":
+            department_id = data.get("department_id")
+
+            if type(department_id) is not int:
+                return jsonify({"error": "Invalid department ID"}), 400
+
+            department = db.session.get(
+                DemoDepartment, department_id
+            )
+
+            if department is None or department.hospital_id != hospital_id:
+                return jsonify({"error": "Department access denied"}), 403
+
+            name = data.get("name")
+            specialization = data.get("specialization")
+            duration = data.get("avg_consultation_minutes", 10)
+
+            if not isinstance(name, str) or not isinstance(specialization, str):
+                return jsonify({"error": "Invalid doctor details"}), 400
+
+            name = " ".join(name.split())
+            specialization = " ".join(specialization.split())
+
+            if not name.lower().startswith("demo "):
+                name = "Demo " + name
+
+            if not 6 <= len(name) <= 150:
+                return jsonify({"error": "Invalid doctor name"}), 400
+
+            if not 1 <= len(specialization) <= 150:
+                return jsonify({"error": "Invalid specialization"}), 400
+
+            if type(duration) is not int or not 1 <= duration <= 120:
+                return jsonify({"error": "Duration must be 1 to 120 minutes"}), 400
+
+            existing = DemoDoctor.query.filter(
+                DemoDoctor.department_id == department_id,
+                db.func.lower(DemoDoctor.name) == name.lower()
+            ).first()
+
+            if existing:
+                return jsonify({"error": "Doctor already exists"}), 409
+
+            doctor = DemoDoctor()
+            doctor.department_id = department_id
+            doctor.name = name
+            doctor.specialization = specialization
+            doctor.qualification = "Synthetic demonstration profile"
+            doctor.avg_consultation_minutes = duration
+            doctor.is_available = True
+
+            db.session.add(doctor)
+
+        elif action == "update_doctor":
+            doctor_id = data.get("doctor_id")
+
+            if type(doctor_id) is not int:
+                return jsonify({"error": "Invalid doctor ID"}), 400
+
+            doctor = db.session.get(DemoDoctor, doctor_id)
+
+            if doctor is None:
+                return jsonify({"error": "Doctor not found"}), 404
+
+            department = db.session.get(
+                DemoDepartment, doctor.department_id
+            )
+
+            if department is None or department.hospital_id != hospital_id:
+                return jsonify({"error": "Doctor access denied"}), 403
+
+            available = data.get(
+                "is_available", doctor.is_available
+            )
+
+            duration = data.get(
+                "avg_consultation_minutes",
+                doctor.avg_consultation_minutes
+            )
+
+            if type(available) is not bool:
+                return jsonify({"error": "Invalid availability"}), 400
+
+            if type(duration) is not int or not 1 <= duration <= 120:
+                return jsonify({"error": "Invalid duration"}), 400
+
+            doctor.is_available = available
+            doctor.avg_consultation_minutes = duration
+
+        else:
+            return jsonify({"error": "Invalid action"}), 400
+
+        db.session.commit()
+
+        return jsonify({
+            "message": "Demo catalog updated successfully",
+            "demo": True
+        }), 200
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Duplicate record or conflict"}), 409
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Demo catalog operation failed")
+        return jsonify({"error": "Demo catalog operation failed"}), 500
+
+    finally:
+        db.session.rollback()
+
+
+
+def demo_queue_order(token):
+    rank = (
+        0 if token.status == "In Progress"
+        else 1 if token.status == "Waiting"
+        and token.priority == "Emergency"
+        else 2 if token.status == "Waiting"
+        else 3
+    )
+    return rank, token.token_number
+
+
+@app.route(
+    "/api/admin/demo/manage-queue/<int:hospital_id>",
+    methods=["GET", "POST"]
+)
+def admin_demo_queue_management(hospital_id):
+    from datetime import datetime, timezone, timedelta
+
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    user_id = user.id
+
+    try:
+        if request.method == "POST":
+            db.session.rollback()
+            db.session.execute(db.text("BEGIN IMMEDIATE"))
+
+        hospital = admin_demo_access(user_id, hospital_id)
+
+        if hospital is None:
+            return jsonify({"error": "Hospital access denied"}), 403
+
+        tokens = DemoQueueToken.query.filter_by(
+            hospital_id=hospital_id
+        ).all()
+
+        tokens.sort(key=demo_queue_order)
+
+        active = [
+            token for token in tokens
+            if token.status in ("Waiting", "In Progress")
+        ]
+
+        if request.method == "GET":
+
+            hour = datetime.now(
+                timezone(timedelta(hours=5, minutes=30))
+            ).hour
+
+            rows = []
+
+            for token in tokens:
+
+                department = db.session.get(
+                    DemoDepartment, token.department_id
+                )
+
+                doctor = db.session.get(
+                    DemoDoctor, token.doctor_id
+                )
+
+                ahead_count = None
+                estimated_wait = None
+                method = None
+
+                if token.status in ("Waiting", "In Progress"):
+
+                    ahead = [
+                        item for item in active
+                        if item.id != token.id
+                        and demo_queue_order(item)
+                        < demo_queue_order(token)
+                    ]
+
+                    if token.status == "In Progress":
+                        ahead = []
+
+                    ahead_count = len(ahead)
+
+                    estimated_wait, method = (
+                        calculate_queue_prediction(
+                            ahead, hour, demo=True
+                        )
+                    )
+
+                rows.append({
+                    "token_id": token.id,
+                    "token_number": token.token_number,
+                    "department_name":
+                        department.name if department else None,
+                    "doctor_name":
+                        doctor.name if doctor else None,
+                    "status": token.status,
+                    "priority": token.priority,
+                    "patients_ahead": ahead_count,
+                    "estimated_wait_minutes": estimated_wait,
+                    "prediction_method": method,
+                    "demo": True
+                })
+
+            statistics = {
+                "total_tokens": len(tokens),
+                "waiting": sum(
+                    t.status == "Waiting" for t in tokens
+                ),
+                "in_progress": sum(
+                    t.status == "In Progress" for t in tokens
+                ),
+                "completed": sum(
+                    t.status == "Completed" for t in tokens
+                ),
+                "cancelled": sum(
+                    t.status == "Cancelled" for t in tokens
+                ),
+                "emergency_waiting": sum(
+                    t.status == "Waiting"
+                    and t.priority == "Emergency"
+                    for t in tokens
+                )
+            }
+
+            return jsonify({
+                "hospital_name": hospital.name,
+                "statistics": statistics,
+                "tokens": rows,
+                "demo": True,
+                "notice": "Synthetic demonstration only. Not clinical advice."
+            }), 200
+
+        data = request.get_json(silent=True)
+
+        if not isinstance(data, dict):
+            return jsonify({"error": "Invalid request"}), 400
+
+        token_id = data.get("token_id")
+
+        if type(token_id) is not int or token_id <= 0:
+            return jsonify({"error": "Invalid token ID"}), 400
+
+        token = db.session.get(DemoQueueToken, token_id)
+
+        if token is None or token.hospital_id != hospital_id:
+            return jsonify({"error": "Token access denied"}), 403
+
+        action = data.get("action")
+
+        if action == "priority":
+
+            priority = data.get("priority")
+
+            if priority not in ("Normal", "Emergency"):
+                return jsonify({"error": "Invalid priority"}), 400
+
+            if token.status != "Waiting":
+                return jsonify({
+                    "error": "Only waiting tokens can change priority"
+                }), 409
+
+            token.priority = priority
+
+        elif action == "start":
+
+            if token.status != "Waiting":
+                return jsonify({"error": "Token is not waiting"}), 409
+
+            if any(t.status == "In Progress" for t in tokens):
+                return jsonify({
+                    "error": "Complete the active consultation first"
+                }), 409
+
+            waiting = [
+                t for t in tokens if t.status == "Waiting"
+            ]
+
+            if not waiting or waiting[0].id != token.id:
+                return jsonify({
+                    "error": "Start the first eligible waiting token"
+                }), 409
+
+            token.status = "In Progress"
+
+        elif action == "complete":
+
+            if token.status != "In Progress":
+                return jsonify({
+                    "error": "Start consultation before completing"
+                }), 409
+
+            token.status = "Completed"
+            token.completed_at = datetime.now(
+                timezone.utc
+            ).replace(tzinfo=None)
+
+        elif action == "cancel":
+
+            if token.status not in ("Waiting", "In Progress"):
+                return jsonify({
+                    "error": "Token is already closed"
+                }), 409
+
+            token.status = "Cancelled"
+
+        else:
+            return jsonify({"error": "Invalid action"}), 400
+
+        db.session.commit()
+
+        return jsonify({
+            "message": "Demo queue updated successfully",
+            "demo": True
+        }), 200
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Queue conflict"}), 409
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Demo queue management failed")
+        return jsonify({"error": "Demo queue operation failed"}), 500
+
+    finally:
+        db.session.rollback()
+
+
+
+@app.route(
+    "/api/admin/demo/export/<int:hospital_id>",
+    methods=["GET"]
+)
+def export_admin_demo_csv(hospital_id):
+    import csv
+    import io
+    from flask import Response
+
+    user, error = authorize_user("admin")
+
+    if error is not None:
+        return error
+
+    if user is None:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    hospital = admin_demo_access(user.id, hospital_id)
+
+    if hospital is None:
+        return jsonify({"error": "Hospital access denied"}), 403
+
+    tokens = DemoQueueToken.query.filter_by(
+        hospital_id=hospital_id
+    ).order_by(DemoQueueToken.token_number).all()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    def safe_cell(value):
+        value = str(value or "")
+        if value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
+    writer.writerow([
+        "Mode", "Hospital", "Token Number",
+        "Department", "Doctor", "Status",
+        "Priority", "Created At", "Completed At"
+    ])
+
+    for token in tokens:
+        department = db.session.get(
+            DemoDepartment, token.department_id
+        )
+
+        doctor = db.session.get(
+            DemoDoctor, token.doctor_id
+        )
+
+        writer.writerow([
+            "COLLEGE DEMONSTRATION",
+            safe_cell(hospital.name),
+            token.token_number,
+            safe_cell(department.name if department else ""),
+            safe_cell(doctor.name if doctor else ""),
+            safe_cell(token.status),
+            safe_cell(token.priority),
+            str(token.created_at or ""),
+            str(token.completed_at or "")
+        ])
+
+    return Response(
+        "\ufeff" + output.getvalue(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition":
+                "attachment; filename=CareFlow_Demo_Report.csv",
+            "Cache-Control": "no-store"
+        }
+    )
 
 if __name__ == "__main__":
     port_env = os.getenv("PORT")

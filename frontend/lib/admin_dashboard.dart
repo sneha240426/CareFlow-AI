@@ -13,6 +13,7 @@ import 'admin_ai_prediction.dart';
 import 'admin_analytics.dart';
 import 'admin_departments.dart';
 import 'admin_doctors.dart';
+import 'admin_demo.dart';
 
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({super.key});
@@ -349,6 +350,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   'View registered hospitals and approval status',
                   const MyHospitalsPage(),
                 ),
+                menuCard(
+                  Icons.science,
+                  'Demo Hospital Management',
+                  'Manage simulated hospitals, doctors and queues',
+                  const AdminDemoPage(),
+                ),
+
                 menuCard(
                   Icons.medical_services,
                   'Department Management',

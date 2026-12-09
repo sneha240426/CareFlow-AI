@@ -215,6 +215,39 @@ class _HospitalDetailsPageState extends State<HospitalDetailsPage> {
     }
   }
 
+  Map<int, Map<String, dynamic>> demoOptions(
+    List<dynamic> records,
+    String idField,
+  ) {
+    final result = <int, Map<String, dynamic>>{};
+
+    for (final record in records) {
+      if (record is Map<String, dynamic>) {
+        final id = record[idField];
+
+        if (id is int && id > 0) {
+          result.putIfAbsent(id, () => record);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  int? validDemoId(
+    List<dynamic> records,
+    String idField,
+    Map<String, dynamic>? selected,
+  ) {
+    final id = selected?[idField];
+
+    if (id is int && demoOptions(records, idField).containsKey(id)) {
+      return id;
+    }
+
+    return null;
+  }
+
   Future<void> loadDemoDepartments(int demoHospitalId) async {
     setState(() {
       demoLoading = true;
@@ -721,55 +754,82 @@ class _HospitalDetailsPageState extends State<HospitalDetailsPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<Map<String, dynamic>>(
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(
+                      'demo-department-${selectedDepartment?["department_id"]}',
+                    ),
                     isExpanded: true,
-                    initialValue: selectedDepartment,
+                    initialValue: validDemoId(
+                      demoDepartments,
+                      'department_id',
+                      selectedDepartment,
+                    ),
                     decoration: const InputDecoration(
                       labelText: 'Synthetic Demo Department',
                       border: OutlineInputBorder(),
                     ),
-                    items: demoDepartments
-                        .map((department) => DropdownMenuItem<
-                                Map<String, dynamic>>(
-                              value: Map<String, dynamic>.from(department),
-                              child: Text(department['name'] ?? 'Department'),
-                            ))
+                    items: demoOptions(demoDepartments, 'department_id').entries
+                        .map((entry) {
+                          return DropdownMenuItem<int>(
+                            value: entry.key,
+                            child: Text(
+                              entry.value['name']?.toString() ?? 'Department',
+                            ),
+                          );
+                        })
                         .toList(),
-                    onChanged: demoLoading
+                    onChanged: demoLoading || booking
                         ? null
-                        : (department) {
-                            if (department == null) return;
+                        : (id) {
+                            final department = demoOptions(
+                              demoDepartments,
+                              'department_id',
+                            )[id];
+
+                            if (department == null || id == null) return;
+
                             setState(() {
                               selectedDepartment = department;
                               selectedDoctor = null;
+                              demoDoctors = [];
                             });
-                            final departmentId =
-                                department['department_id'];
-                            if (departmentId is int) {
-                              loadDemoDoctors(departmentId);
-                            }
+
+                            loadDemoDoctors(id);
                           },
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<Map<String, dynamic>>(
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(
+                      'demo-doctor-${selectedDepartment?["department_id"]}-${selectedDoctor?["doctor_id"]}',
+                    ),
                     isExpanded: true,
-                    initialValue: selectedDoctor,
+                    initialValue: validDemoId(
+                      demoDoctors,
+                      'doctor_id',
+                      selectedDoctor,
+                    ),
                     decoration: const InputDecoration(
                       labelText: 'Synthetic Demo Doctor',
                       border: OutlineInputBorder(),
                     ),
-                    items: demoDoctors
-                        .map((doctor) => DropdownMenuItem<
-                                Map<String, dynamic>>(
-                              value: Map<String, dynamic>.from(doctor),
-                              child: Text(doctor['name'] ?? 'Doctor'),
-                            ))
-                        .toList(),
-                    onChanged: demoLoading
+                    items: demoOptions(demoDoctors, 'doctor_id').entries.map((
+                      entry,
+                    ) {
+                      return DropdownMenuItem<int>(
+                        value: entry.key,
+                        child: Text(
+                          entry.value['name']?.toString() ?? 'Doctor',
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: demoLoading || booking
                         ? null
-                        : (doctor) {
+                        : (id) {
                             setState(() {
-                              selectedDoctor = doctor;
+                              selectedDoctor = demoOptions(
+                                demoDoctors,
+                                'doctor_id',
+                              )[id];
                             });
                           },
                   ),
@@ -828,13 +888,13 @@ class _HospitalDetailsPageState extends State<HospitalDetailsPage> {
                             selectedDepartment != null &&
                             selectedDoctor != null &&
                             !checkingConnection
-                          ? bookToken
-                          : demoEnabled &&
-                                selectedDepartment != null &&
-                                selectedDoctor != null &&
-                                !demoLoading
-                              ? bookDemoToken
-                              : null,
+                      ? bookToken
+                      : demoEnabled &&
+                            selectedDepartment != null &&
+                            selectedDoctor != null &&
+                            !demoLoading
+                      ? bookDemoToken
+                      : null,
                   icon: booking
                       ? const SizedBox(
                           width: 20,
