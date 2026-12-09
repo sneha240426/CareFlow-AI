@@ -81,28 +81,35 @@ with app.app_context():
             or len(admin_email) > 150
             or not 12 <= len(admin_password) <= 128
         ):
-            raise RuntimeError("Invalid admin bootstrap configuration")
+            print(
+                "Admin bootstrap skipped:",
+                "email_present =", bool(admin_email),
+                "email_valid =", "@" in admin_email and len(admin_email) <= 150,
+                "password_length_valid =", 12 <= len(admin_password) <= 128,
+                flush=True,
+            )
 
-        existing_admin = _AdminUser.query.filter_by(
-            email=admin_email
-        ).first()
+        else:
+            existing_admin = _AdminUser.query.filter_by(
+                email=admin_email
+            ).first()
 
-        if existing_admin is None:
-            new_admin = _AdminUser()
-            new_admin.name = "CareFlow Admin"
-            new_admin.email = admin_email
-            new_admin.password_hash = _hash_password(admin_password)
-            new_admin.role = "admin"
+            if existing_admin is None:
+                new_admin = _AdminUser()
+                new_admin.name = "CareFlow Admin"
+                new_admin.email = admin_email
+                new_admin.password_hash = _hash_password(admin_password)
+                new_admin.role = "admin"
 
-            try:
-                db.session.add(new_admin)
-                db.session.commit()
-                print("Hosted admin account created successfully.")
-            except Exception:
-                db.session.rollback()
-                raise
-        elif existing_admin.role != "admin":
-            raise RuntimeError("Admin email conflicts with existing account")
+                try:
+                    db.session.add(new_admin)
+                    db.session.commit()
+                    print("Hosted admin account created successfully.")
+                except Exception:
+                    db.session.rollback()
+                    raise
+            elif existing_admin.role != "admin":
+                raise RuntimeError("Admin email conflicts with existing account")
 
 
 @app.route("/")
