@@ -55,7 +55,8 @@ class QueueToken(db.Model):
             unique=True,
             sqlite_where=db.text(
                 "status IN ('Waiting', 'In Progress')"
-            )
+            ),
+            postgresql_where=db.text("status IN ('Waiting', 'In Progress')")
         ),
         db.Index(
             "uq_hospital_in_progress",
@@ -63,7 +64,8 @@ class QueueToken(db.Model):
             unique=True,
             sqlite_where=db.text(
                 "status = 'In Progress'"
-            )
+            ),
+            postgresql_where=db.text("status = 'In Progress'")
         ),
     )
 
@@ -221,7 +223,7 @@ class DemoDepartment(db.Model):
         db.Boolean,
         default=True,
         nullable=False,
-        server_default=db.text("1")
+        server_default=db.text("TRUE")
     )
 
 
@@ -259,7 +261,8 @@ class DemoQueueToken(db.Model):
             unique=True,
             sqlite_where=db.text(
                 "status IN ('Waiting', 'In Progress')"
-            )
+            ),
+            postgresql_where=db.text("status IN ('Waiting', 'In Progress')")
         ),
     )
 

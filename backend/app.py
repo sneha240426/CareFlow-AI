@@ -43,6 +43,15 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "sqlite:///careflow.db"
 )
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgres://", "postgresql+psycopg://", 1
+    )
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+
 app = Flask(__name__)
 CORS(app, resources={
     r"/": {
@@ -475,7 +484,7 @@ def create_queue_token():
 
     try:
         db.session.rollback()
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
         patient = Patient.query.filter_by(
             user_id=user_id
@@ -1605,7 +1614,7 @@ def update_token_priority(token_id):
         return jsonify({"error": "Unauthorized"}), 401
 
     try:
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
     except OperationalError:
         db.session.rollback()
@@ -1696,7 +1705,7 @@ def update_token_status(token_id):
         }), 401
 
     try:
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
     except OperationalError:
         db.session.rollback()
@@ -1999,7 +2008,7 @@ def enable_demo_hospital():
         return jsonify({"error": "Invalid hospital coordinates"}), 400
 
     try:
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
         demo_hospital = DemoHospital.query.filter_by(place_id=place_id.strip()).first()
         if demo_hospital is None:
             demo_hospital = DemoHospital()
@@ -2128,7 +2137,7 @@ def create_demo_queue_token():
         return jsonify({"error": "Invalid demo booking selection"}), 400
 
     try:
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
         patient = Patient.query.filter_by(user_id=user.id).first()
         if patient is None:
             return jsonify({"error": "Patient profile not found"}), 404
@@ -2846,7 +2855,7 @@ def create_department():
 
     try:
 
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
         existing = Department.query.filter(
             Department.hospital_id == hospital_id,
@@ -2996,7 +3005,7 @@ def update_department(department_id):
 
     try:
 
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
         duplicate = Department.query.filter(
             Department.hospital_id == department.hospital_id,
@@ -3209,7 +3218,7 @@ def create_doctor():
 
     try:
 
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
         department, error = authorize_doctor_department(
             department_id
@@ -3335,7 +3344,7 @@ def update_doctor(doctor_id):
 
     try:
 
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
         doctor = db.session.get(Doctor, doctor_id)
 
@@ -3535,7 +3544,7 @@ def activate_admin_demo_hospital():
 
     try:
         db.session.rollback()
-        db.session.execute(db.text("BEGIN IMMEDIATE"))
+        begin_write_transaction()
 
         hospital = db.session.get(Hospital, hospital_id)
 
@@ -3651,7 +3660,7 @@ def admin_demo_catalog(hospital_id):
     try:
         if request.method == "POST":
             db.session.rollback()
-            db.session.execute(db.text("BEGIN IMMEDIATE"))
+            begin_write_transaction()
 
         hospital = admin_demo_access(user_id, hospital_id)
 
@@ -3969,7 +3978,7 @@ def admin_demo_queue_management(hospital_id):
     try:
         if request.method == "POST":
             db.session.rollback()
-            db.session.execute(db.text("BEGIN IMMEDIATE"))
+            begin_write_transaction()
 
         hospital = admin_demo_access(user_id, hospital_id)
 
@@ -4244,6 +4253,22 @@ def export_admin_demo_csv(hospital_id):
             "Cache-Control": "no-store"
         }
     )
+
+
+
+def begin_write_transaction():
+    dialect = db.engine.dialect.name
+
+    if dialect == "sqlite":
+        db.session.execute(db.text("BEGIN IMMEDIATE"))
+
+    elif dialect == "postgresql":
+        db.session.execute(db.text(
+            "SELECT pg_advisory_xact_lock(726041)"
+        ))
+
+    else:
+        raise RuntimeError("Unsupported database engine")
 
 if __name__ == "__main__":
     port_env = os.getenv("PORT")
