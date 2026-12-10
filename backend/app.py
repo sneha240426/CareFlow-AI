@@ -70,10 +70,28 @@ if DATABASE_URL.startswith("sqlite"):
         "connect_args": {"timeout": 30}
     }
 
+if DATABASE_URL.startswith("postgresql+psycopg://"):
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        "connect_args": {"connect_timeout": 20},
+        "pool_pre_ping": True,
+        "pool_recycle": 300
+    }
+
+print("CareFlow: Initializing database engine", flush=True)
+
 db.init_app(app)
 
 with app.app_context():
+    print("CareFlow: Connecting to database", flush=True)
+
+    with db.engine.connect() as connection:
+        connection.execute(db.text("SELECT 1"))
+
+    print("CareFlow: Database connection successful", flush=True)
+
     db.create_all()
+
+    print("CareFlow: Database schema ready", flush=True)
 
     from sqlalchemy import inspect as inspect_schema
 
